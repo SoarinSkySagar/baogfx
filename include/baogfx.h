@@ -142,3 +142,56 @@ typedef struct {
 // A config with every field at its default for this panel.
 bg_config_t bg_config_defaults(const bg_panel_t *panel);
 
+// =============================================================================
+// The display instance
+// =============================================================================
+typedef struct bg_display bg_display_t;
+
+// Checks the config, sets up the hardware and the framebuffer. NULL on failure;
+// bg_last_error() then says which setting was rejected and why.
+bg_display_t *bg_display_create(const bg_config_t *cfg);
+void bg_display_destroy(bg_display_t *d);  // backlight off, panel asleep
+const char *bg_last_error(void);
+
+// What you actually got (after rounding and rotation), plus live statistics.
+typedef struct {
+    const char *panel;
+    int width, height;          // after rotation
+    int rotation;
+    int pixel_aspect_x, pixel_aspect_y;  // pixel shape, 1:1 = square
+    int bus;                    // BG_BUS_SPI or BG_BUS_I2C
+    int format;                 // what goes over the wire: BG_RGB565, BG_RGB666, BG_MONO
+    uint32_t spi_hz;            // the real SPI clock
+    int refresh_hz;             // the real panel scan rate (0: not controllable)
+    int dma;                    // 1 if frames go straight from IFRAM by DMA
+    uint32_t bytes_per_frame;
+    uint32_t frames;            // presents so far
+    int fps;                    // presents in the last second
+    uint32_t last_send_ms;      // how long the last full frame took on the wire
+} bg_info_t;
+void bg_display_info(bg_display_t *d, bg_info_t *out);
+
+// Sending the framebuffer to the glass.
+void bg_display_present(bg_display_t *d);        // whole screen, returns when sent
+void bg_display_present_async(bg_display_t *d);  // whole screen, returns at once
+void bg_display_present_rect(bg_display_t *d, int x, int y, int w, int h);  // part, blocking
+void bg_display_poll(bg_display_t *d);  // keeps a background send moving; call often
+int bg_display_busy(bg_display_t *d);
+void bg_display_wait(bg_display_t *d);  // call before drawing on the screen canvas again
+
+// Changing settings later.
+int bg_display_set_rotation(bg_display_t *d, int rotation);  // 0 or -1; clears the picture
+void bg_display_set_backlight(bg_display_t *d, int on);
+void bg_display_set_invert(bg_display_t *d, int on);
+int bg_display_set_refresh(bg_display_t *d, int hz);         // returns the real rate, 0 if n/a
+int bg_display_set_contrast(bg_display_t *d, int level);     // mono OLEDs 0..255; -1 if n/a
+void bg_display_set_fps_limit(bg_display_t *d, int fps);
+void bg_display_sleep(bg_display_t *d, int asleep);           // panel off/on, keeps settings
+
+// Mono panels: a pixel is lit if its RGB565 colour is brighter than half.
+//
+// Errors: bit 1 command DMA stuck, 2 data DMA stuck, 4 frame never finished,
+// 8 I2C device did not acknowledge.
+int bg_display_error(bg_display_t *d);
+void bg_display_clear_error(bg_display_t *d);
+
