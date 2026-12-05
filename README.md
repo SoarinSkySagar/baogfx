@@ -81,3 +81,61 @@ for (;;) {
     // ... game logic, calling bg_display_poll(lcd) now and then ...
 }
 ```
+
+## Displays
+
+Pick the preset that matches your module; nothing else in your app changes.
+
+| Preset | Controller | Size | Wire format | Bus | Status |
+|---|---|---|---|---|---|
+| `bg_panel_st7789_240x280` | ST7789 | 240x280 | RGB565 | SPI | **on the board** (Doom, 21 fps) |
+| `bg_panel_st7789_240x240` / `_240x320` / `_135x240` / `_170x320` / `_172x320` | ST7789 | as named | RGB565 | SPI | unit-tested |
+| `bg_panel_st7735_128x160` (red/black tab), `_128x160_green`, `_80x160` | ST7735 | as named | RGB565 | SPI | unit-tested |
+| `bg_panel_ili9341_240x320` | ILI9341 | 240x320 | RGB565 | SPI | unit-tested |
+| `bg_panel_ili9488_320x480` | ILI9488 | 320x480 | RGB666 (18-bit) | SPI | unit-tested; needs `cfg.framebuffer` (307 KB of RAM) |
+| `bg_panel_ssd1306_128x64` / `_128x32` | SSD1306 | as named | 1-bit mono | I2C or SPI | unit-tested |
+| `bg_panel_sh1106_128x64` | SH1106 | 128x64 | 1-bit mono | I2C or SPI | unit-tested |
+| `bg_panel_sh1107_128x128` | SH1107 | 128x128 | 1-bit mono | I2C or SPI | unit-tested |
+
+Apps always draw RGB565. The driver converts on the way out: to 3 bytes per pixel for 18-bit
+panels, or to 1 bit (lit = brighter than half) packed into 8-row pages for OLEDs. OLED rotation
+is done in software during that step. Only the ST7789 240x280 has run on real hardware; the rest
+follow the init sequences in common use (Adafruit, TFT_eSPI, xous-core for the SH1107) and are
+checked byte-for-byte on the host.
+
+Not possible on this chip: RGB/DPI parallel panels (not enough pins, frame too big for IFRAM)
+and MIPI DSI (no D-PHY). Not written yet: 8080 parallel (would need the BIO cores), GC9A01,
+4-bit grey OLEDs (SSD1327).
+
+## Every setting (`bg_config_t`)
+
+| Field | Default | Meaning |
+|---|---|---|
+| `panel` | (required) | the display module: `&bg_panel_st7789_240x280` |
+| `dc`, `reset`, `backlight` | PC2, PB4, PB5 | wiring; any port B/C pin |
+| `te` | none | tearing-effect output, if your module has one wired |
+| `bus` | SPI | `BG_BUS_SPI` or `BG_BUS_I2C` (mono OLEDs) |
+| `sda`, `scl`, `i2c_addr`, `i2c_hz` | PC7, PC8, 0x3C, 400 kHz | I2C wiring (needs pull-ups, usually on the module) |
+| `framebuffer`, `framebuffer_bytes` | none | RAM for the framebuffer when it does not fit in IFRAM (~125,000 pixels) |
+| `spi_hz` | 25 MHz | SPI clock; the chip makes 50 MHz / n, so it is rounded down (25, 16.7, 12.5 … MHz) |
+| `use_dma` | 1 | 1: pixels by DMA (fast); 0: bit-banged GPIO (slow, always works) |
+| `rotation` | 0 | `BG_ROTATE_0/90/180/270`, clockwise |
+| `mirror_x`, `mirror_y` | 0 | flip after rotating |
+| `invert` | panel default | colour inversion (IPS panels need it) |
+| `bgr` | panel default | red/blue order |
+| `color_format` | panel's own | what goes over the wire; asking for something the panel cannot take is refused |
+| `refresh_hz` | 60 | the panel's own scan rate, 39–119 Hz, snapped to the controller's table (ST7789, ILI9341; others ignore it) |
+| `contrast` | 128 | mono OLEDs: 0–255 |
+| `fps_limit` | 0 | cap on presents per second (0 = none) |
+| `tear_sync` | 0 | start each frame on the TE signal (needs `te`) |
+| `backlight_on` | 1 | backlight after create |
+| `dim_after_ms` | 0 | backlight off after this long without a present; the next present turns it on |
+
+Resolution, aspect ratio and pixel shape come from the panel and the rotation; read them back
+with `bg_display_info()` along with the real SPI clock, refresh rate, measured fps and how long
+the last frame took on the wire. To show content made for another resolution or pixel shape,
+draw it with `bg_blit_scaled`.
+
+Change things later with `bg_display_set_rotation / _set_backlight / _set_invert /
+_set_refresh / _set_contrast / _set_fps_limit / _sleep`.
+
