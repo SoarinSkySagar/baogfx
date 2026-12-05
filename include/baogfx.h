@@ -88,3 +88,57 @@ extern const bg_panel_t bg_panel_ssd1306_128x32;   // 0.91" mono OLED, I2C or SP
 extern const bg_panel_t bg_panel_sh1106_128x64;    // 1.3" mono OLED, I2C or SPI
 extern const bg_panel_t bg_panel_sh1107_128x128;   // 1.5" mono OLED (as on Baosec)
 
+// =============================================================================
+// Configuration: set every field you care about, then create the display
+// =============================================================================
+enum { BG_ROTATE_0 = 0, BG_ROTATE_90 = 1, BG_ROTATE_180 = 2, BG_ROTATE_270 = 3 };  // clockwise
+#define BG_PANEL_DEFAULT (-1)
+
+typedef struct {
+    const bg_panel_t *panel;  // which module (required)
+
+    // wiring
+    bg_pin_t dc;         // data/command                         default PC2
+    bg_pin_t reset;      // panel reset                          default PB4
+    bg_pin_t backlight;  // backlight enable                     default PB5
+    bg_pin_t te;         // tearing-effect output, if wired      default BG_NO_PIN
+
+    // bus
+    int bus;          // BG_BUS_SPI (default) or BG_BUS_I2C (mono OLEDs only)
+    uint32_t spi_hz;  // SPI clock wanted; the chip makes 50 MHz / n, so this is rounded
+                      // down to 25, 16.7, 12.5, 10 ... MHz. Default 25 MHz.
+    int use_dma;      // 1: pixels by DMA (fast). 0: bit-banged GPIO (slow, always works)
+    bg_pin_t sda, scl;   // I2C pins (any port B/C pins; needs pull-ups)  default PC7, PC8
+    uint8_t i2c_addr;    // 7-bit I2C address                             default 0x3C
+    uint32_t i2c_hz;     // I2C clock (bit-banged, approximate)           default 400 kHz
+
+    // framebuffer: by default it lives in IFRAM (what the DMA can read), which
+    // holds about 125,000 pixels. For bigger panels give it RAM here
+    // (width * height * 2 bytes); pixels are then streamed out through IFRAM.
+    uint16_t *framebuffer;
+    uint32_t framebuffer_bytes;
+
+    // picture
+    int rotation;      // BG_ROTATE_*                                   default 0
+    int mirror_x;      // flip left-right after rotating                default 0
+    int mirror_y;      // flip top-bottom after rotating                default 0
+    int invert;        // colour inversion: 0, 1 or BG_PANEL_DEFAULT
+    int bgr;           // red/blue order:   0, 1 or BG_PANEL_DEFAULT
+    int color_format;  // what goes over the wire: BG_PANEL_DEFAULT (the panel's own)
+    int refresh_hz;    // the panel's own scan rate, 39..119 Hz         default 60
+                       // (controllers without a rate table ignore it)
+    int contrast;      // mono OLEDs: 0..255                            default 128
+
+    // timing
+    int fps_limit;       // cap on presents per second, 0 = no cap       default 0
+    int tear_sync;       // 1: start each frame on the TE signal (needs te)  default 0
+
+    // power
+    int backlight_on;     // backlight state after create               default 1
+    uint32_t dim_after_ms; // turn the backlight off after this long without a
+                           // present, 0 = never; the next present turns it back on
+} bg_config_t;
+
+// A config with every field at its default for this panel.
+bg_config_t bg_config_defaults(const bg_panel_t *panel);
+
