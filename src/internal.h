@@ -41,3 +41,49 @@ struct bg_controller {
     void (*tearing)(bg_display_t *d, int on);  // NULL: no TE output
     int (*contrast)(bg_display_t *d, int level);  // NULL: not supported
 };
+
+// ---- the display instance -------------------------------------------------------------
+struct bg_display {
+    bg_config_t cfg;
+    const bg_panel_t *panel;
+    const struct bg_controller *ctrl;
+    const struct bg_bus *bus;
+    int w, h;          // canvas size, after rotation
+    int xoff, yoff;    // RAM address offset of the visible area, after rotation
+    uint8_t orient;    // controller orientation register (MADCTL on ST77xx)
+    int invert, bgr;   // resolved from config / panel defaults
+    int format;        // wire format
+    unsigned spi_div;  // SCK = 50 MHz / spi_div
+    int refresh_hz;
+    int direct;        // 1: SPI + DMA + RGB565 straight from the IFRAM framebuffer
+    uint16_t *ram_fb;  // framebuffer in RAM (cfg.framebuffer), else NULL (IFRAM)
+    bg_canvas_t canvas;
+    // console
+    int con_col, con_row;
+    uint16_t con_fg, con_bg;
+    // timing and stats
+    uint32_t last_present, frames, fps_t0, fps_count;
+    int fps;
+    int sending;
+    uint32_t send_start, last_send_ms;
+    int backlight, dimmed, asleep;
+};
+
+// Helpers for controllers.
+static inline void bg_cmd(bg_display_t *d, uint8_t c, const uint8_t *args, int n) {
+    d->bus->write(d, 0, &c, 1);  // command byte
+    if (n) d->bus->write(d, 1, args, n);  // its arguments are data (ST77xx style)
+}
+static inline void bg_cmds(bg_display_t *d, const uint8_t *seq, int n) {
+    d->bus->write(d, 0, seq, n);  // all command bytes (SSD13xx style)
+}
+// Generic RGB flush for window-based controllers: window(), then rows converted to
+// d->format and written as data through a staging buffer.
+void bg_flush_rgb(bg_display_t *d, int x, int y, int w, int h);
+// Mono OLED page conversion: fills out[] with the 8 vertical pixels of (column, page)
+// for every column, in panel coordinates (after software rotation). 1 = lit.
+void bg_mono_page(bg_display_t *d, int page, int columns, uint8_t *out);
+// Staging buffer in IFRAM (4 KB), for converted rows and OLED pages.
+uint8_t *bg_staging(void);
+#define BG_STAGING_BYTES 4096
+
