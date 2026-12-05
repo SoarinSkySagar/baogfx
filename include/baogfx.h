@@ -195,3 +195,71 @@ void bg_display_sleep(bg_display_t *d, int asleep);           // panel off/on, k
 int bg_display_error(bg_display_t *d);
 void bg_display_clear_error(bg_display_t *d);
 
+// =============================================================================
+// Canvases and drawing
+// =============================================================================
+typedef struct bg_canvas {
+    int w, h;
+    uint16_t *(*row)(const struct bg_canvas *c, int y);  // pointer to row y
+    uint16_t *pixels;  // RAM canvases: base pointer
+    int stride;        // RAM canvases: pixels per row
+} bg_canvas_t;
+
+bg_canvas_t *bg_display_canvas(bg_display_t *d);  // the screen (lives in IFRAM)
+void bg_canvas_init(bg_canvas_t *c, uint16_t *pixels, int w, int h);  // an off-screen RAM canvas
+uint16_t *bg_canvas_row(const bg_canvas_t *c, int y);  // NULL if out of range
+
+// Colours are RGB565.
+#define BG_RGB(r, g, b) ((uint16_t)((((r) & 0xF8) << 8) | (((g) & 0xFC) << 3) | ((b) >> 3)))
+#define BG_BLACK   0x0000
+#define BG_WHITE   0xFFFF
+#define BG_RED     0xF800
+#define BG_GREEN   0x07E0
+#define BG_BLUE    0x001F
+#define BG_YELLOW  0xFFE0
+#define BG_CYAN    0x07FF
+#define BG_MAGENTA 0xF81F
+#define BG_GRAY    0x8410
+#define BG_TRANSPARENT 0xFFFFFFFFu  // as a text background: leave pixels alone
+
+// All drawing is clipped to the canvas.
+void bg_clear(bg_canvas_t *c, uint16_t color);
+void bg_pixel(bg_canvas_t *c, int x, int y, uint16_t color);
+void bg_hline(bg_canvas_t *c, int x, int y, int w, uint16_t color);
+void bg_vline(bg_canvas_t *c, int x, int y, int h, uint16_t color);
+void bg_rect(bg_canvas_t *c, int x, int y, int w, int h, uint16_t color);
+void bg_fill_rect(bg_canvas_t *c, int x, int y, int w, int h, uint16_t color);
+void bg_line(bg_canvas_t *c, int x0, int y0, int x1, int y1, uint16_t color);
+void bg_circle(bg_canvas_t *c, int cx, int cy, int r, uint16_t color);
+void bg_fill_circle(bg_canvas_t *c, int cx, int cy, int r, uint16_t color);
+
+// Text: 6x10 font, each font pixel drawn as scale x scale. bg: colour or
+// BG_TRANSPARENT. Returns the width drawn.
+#define BG_FONT_W 6
+#define BG_FONT_H 10
+int bg_text(bg_canvas_t *c, int x, int y, const char *s, uint16_t fg, uint32_t bg, int scale);
+int bg_text_width(const char *s, int scale);
+
+// Images. stride = pixels per source row.
+void bg_blit(bg_canvas_t *c, int x, int y, int w, int h, const uint16_t *src, int stride);
+void bg_blit_indexed(bg_canvas_t *c, int x, int y, int w, int h, const uint8_t *src, int stride,
+                     const uint16_t palette[256]);
+// Stretch a sw x sh image onto a dw x dh area (nearest neighbour): for
+// resolutions or pixel shapes that differ from the panel's.
+void bg_blit_scaled(bg_canvas_t *c, int x, int y, int dw, int dh, const uint16_t *src, int sw, int sh,
+                    int stride);
+
+// =============================================================================
+// Console: text straight to the glass (boot logs, errors), no framebuffer
+// =============================================================================
+void bg_console_clear(bg_display_t *d, uint16_t bg);
+void bg_console_color(bg_display_t *d, uint16_t fg, uint16_t bg);
+void bg_console_goto(bg_display_t *d, int col, int row);
+void bg_console_putc(bg_display_t *d, char ch);
+void bg_console_print(bg_display_t *d, const char *s);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif
