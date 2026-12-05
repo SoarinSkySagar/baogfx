@@ -139,3 +139,68 @@ draw it with `bg_blit_scaled`.
 Change things later with `bg_display_set_rotation / _set_backlight / _set_invert /
 _set_refresh / _set_contrast / _set_fps_limit / _sleep`.
 
+## Wiring
+
+| Signal | Pin | |
+|---|---|---|
+| SCK | PC0 | fixed: SPIM2 |
+| MOSI | PC1 | fixed: SPIM2 |
+| CS | PC3 | fixed: SPIM2 |
+| DC / RES / BLK | config | defaults PC2 / PB4 / PB5 |
+
+3.3 V only.
+
+## Numbers (280x240; fps measured on the board, 86 ms measured, 43 ms computed)
+
+| SPI clock | full frame on the wire | Doom |
+|---|---|---|
+| 12.5 MHz | 86 ms | 11 fps |
+| 25 MHz (default) | 43 ms | 21 fps |
+
+The SPI link is the limit, not the CPU: `bg_display_present_async` overlaps the transfer with
+rendering, so the frame rate tracks the wire time.
+
+## Hard-won rules (from bringing Doom up)
+
+* **Panel commands go over GPIO, pixel data over the SPIM.** Sending CASET/RASET/RAMWR through
+  the SPIM blanked the panel on the board. The likely reason, per a comment in xous-core's
+  sh1107.rs: the uDMA reports "done" before the last byte has left the wire, so the DC line
+  flipped while a command byte was still going out.
+* **MADCTL's MX/MY mirror the RAM's physical columns/rows, not the logical x/y.** With
+  rows/columns exchanged (MV), that decides which end of RAM the visible window sits at. Our
+  panel's symmetric offsets hid the difference; the 135x240 test against TFT_eSPI's offsets
+  caught it.
+* **A SPIM TxData command carries at most 65,536 words** (16-bit length field); a whole frame in
+  one command overflows into the word-size field and sends garbage. Frames are chunked.
+* **DMA transfers are at most 65,534 bytes** and only read IFRAM (`0x50000000`–`0x5003FFFF`).
+  Framebuffer rows are laid out across both IFRAM banks; the first 2 KB is left for the SDK UART
+  and the top 256 bytes hold the SPIM command list.
+* Every wait has a timeout that scales with the SPI clock and sets an error bit
+  (`bg_display_error`).
+* One instance at a time: there is one SPIM2 and one IFRAM.
+
+## Adding another display controller or bus
+
+A controller is a `struct bg_controller` (see `src/internal.h`: geometry, init, orientation,
+flush, window, invert, refresh, sleep, tearing, contrast) plus `bg_panel_t` presets. A
+window-based colour chip reuses `bg_flush_rgb`; anything else writes its own `flush`. A bus is a
+`struct bg_bus` (init, write). Apps do not change.
+
+## Tests and status
+
+`make test` runs on the host: drawing (29 checks) and every controller driver with the bus
+replaced by a recorder (77 checks): geometry against TFT_eSPI's offsets for all four rotations,
+the 18-bit conversion, OLED page packing and software rotation, I2C framing, RAM framebuffers,
+refresh tables, contrast, and every refused setting with its message.
+
+On the board: the ST7789 240x280 at rotation 0 and 90, DMA full frames, background sends
+overlapping rendering (Doom at 21 fps), the GPIO fallback and the console. Everything else is
+host-tested only until someone plugs in that display.
+
+## Credits
+
+* SPIM / uDMA register layout and command encoding, and the SH1107 init sequence: from
+  [xous-core](https://github.com/betrusted-io/xous-core) (`libs/bao1x-hal`).
+* GPIO register addresses: [baochip-sdk](https://github.com/samblenny/baochip-sdk).
+* Panel init sequences: as commonly used by Adafruit's display libraries and TFT_eSPI.
+* `src/font6x10.h` is rendered from DejaVu Sans Mono by `tools/gen_font.py`.
