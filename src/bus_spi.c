@@ -141,3 +141,58 @@ int fb_layout(int w, int h) {
 }
 
 uint16_t *fb_row(int y) { return (uint16_t *)row_addr[y]; }
+
+static int busy_tx(void) { return R(TX_SADDR) != 0; }
+static int busy_cmd(void) { return R(CMD_SADDR) != 0; }
+
+static void wait_cmd(void) {
+    uint32_t t = bg_now_ms();
+    while (busy_cmd()) if (bg_now_ms() - t > chunk_timeout_ms) { bus_err |= 1; return; }
+}
+static void wait_tx(void) {
+    uint32_t t = bg_now_ms();
+    while (busy_tx()) if (bg_now_ms() - t > chunk_timeout_ms) { bus_err |= 2; return; }
+}
+
+static void send_cmds(const uint32_t *c, int n) {
+    volatile uint32_t *buf = (volatile uint32_t *)CMD_BUF;
+    wait_cmd();
+    for (int i = 0; i < n; i++) buf[i] = c[i];
+    R(CMD_SADDR) = CMD_BUF;
+    R(CMD_SIZE) = (uint32_t)n * 4;
+    R(CMD_CFG) = CFG_EN | SZ32 | CFG_BP;
+}
+
+static uint32_t c_start(void) { return 1u << 28; }  // CS0
+static uint32_t c_end(void) { return 9u << 28; }
+// TxData, MSB first; the length field holds at most 65,536 words
+static uint32_t c_tx(unsigned bits, uint32_t words) { return (6u << 28) | ((bits - 1) << 16) | (words - 1); }
+
+static int pins_spim;
+static void pins_to_spim(void) {
+    if (pins_spim) return;
+    uint16_t af = BG_AFSEL(BG_PORT_C, 0) & (uint16_t)~((3u << 0) | (3u << 2) | (3u << 6));
+    BG_AFSEL(BG_PORT_C, 0) = af | (2u << 0) | (2u << 2) | (2u << 6);
+    pins_spim = 1;
+}
+static void pins_to_gpio(void) {
+    if (!pins_spim) return;
+    BG_AFSEL(BG_PORT_C, 0) &= (uint16_t)~((3u << 0) | (3u << 2) | (3u << 6));
+    pins_spim = 0;
+}
+
+void bus_gpio_mode(void) {
+    if (!bus_use_dma) return;
+    dma_wait();
+    pins_to_gpio();
+}
+
+void dma_init(unsigned div) {
+    spi_div = div;
+    chunk_timeout_ms = (MAX_DMA_BYTES * 8u * div) / 50000u * 2u + 50u;
+    UDMA_CG |= 1u << 6;  // SPIM2 clock
+    uint32_t cfg = div & 0xFF;  // CPOL 0, CPHA 0, clock divider
+    send_cmds(&cfg, 1);
+    wait_cmd();
+}
+
