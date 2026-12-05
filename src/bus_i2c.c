@@ -71,3 +71,30 @@ static void calibrate(uint32_t hz) {
     if (half_period_loops < 1) half_period_loops = 1;
 }
 
+static int i2c_init(bg_display_t *d) {
+    sda = d->cfg.sda;
+    scl = d->cfg.scl;
+    if (BG_PIN_NONE(sda) || BG_PIN_NONE(scl)) return -1;
+    // OUT = 0 on both, start released (inputs, with the chip's pull-ups as a backup)
+    bus_pin_input(sda);
+    bus_pin_input(scl);
+    BG_GPIO_OUT(sda.port) &= (uint16_t)~(1u << sda.pin);
+    BG_GPIO_OUT(scl.port) &= (uint16_t)~(1u << scl.pin);
+    BG_GPIO_PU(sda.port) |= (uint16_t)(1u << sda.pin);
+    BG_GPIO_PU(scl.port) |= (uint16_t)(1u << scl.pin);
+    calibrate(d->cfg.i2c_hz ? d->cfg.i2c_hz : 400000);
+    stop();  // a known idle state
+    return 0;
+}
+
+static void i2c_write(bg_display_t *d, int data, const uint8_t *b, int n) {
+    if (n <= 0) return;
+    start();
+    int ok = write_byte((uint8_t)(d->cfg.i2c_addr << 1));
+    ok &= write_byte(data ? 0x40 : 0x00);
+    for (int i = 0; i < n && ok; i++) ok &= write_byte(b[i]);
+    stop();
+    if (!ok) bus_err |= 8;
+}
+
+const struct bg_bus bg_bus_i2c = { "I2C", i2c_init, i2c_write };
