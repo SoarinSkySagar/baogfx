@@ -282,3 +282,37 @@ static void dma_bytes(const uint8_t *p, int n) {
     wait_cmd();
 }
 
+// ---- the bus interface ---------------------------------------------------------------------------
+static int spi_init(bg_display_t *d) {
+    spi_set_dc(d->cfg.dc);
+    bus_pin_output(BG_PC(0));
+    bus_pin_output(BG_PC(1));
+    bus_pin_output(BG_PC(3));
+    bus_pin_output(d->cfg.dc);
+    c_shadow = BG_GPIO_OUT(BG_PORT_C);
+    c_shadow = (uint16_t)((c_shadow | CS_BIT) & ~(SCK_BIT | MOSI_BIT));  // CS high, SCK low
+    BG_GPIO_OUT(BG_PORT_C) = c_shadow;
+    return 0;
+}
+
+static int in_ifram(const void *p) {
+    uint32_t a = (uint32_t)(uintptr_t)p;
+    return a >= IFRAM0 && a < IFRAM_END;
+}
+
+static void spi_write(bg_display_t *d, int data, const uint8_t *b, int n) {
+    (void)d;
+    if (n <= 0) return;
+    bus_gpio_mode();
+    bus_pin_write(dc_pin, data);
+    if (data && bus_use_dma && in_ifram(b) && n >= 32) {
+        dma_bytes(b, n);
+        return;
+    }
+    c_shadow = BG_GPIO_OUT(BG_PORT_C);
+    cs(0);
+    for (int i = 0; i < n; i++) bb_byte(b[i]);
+    cs(1);
+}
+
+const struct bg_bus bg_bus_spi = { "SPI", spi_init, spi_write };
