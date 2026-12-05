@@ -25,3 +25,25 @@ DRIVERS := src/display.c src/st77xx.c src/ssd13xx.c src/canvas.c
 .PHONY: all test clean
 all: $(OUT)/libbaogfx.a
 
+$(OUT)/%.o: src/%.c $(HDRS)
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+$(OUT)/libbaogfx.a: $(OBJS)
+	rm -f $@
+	$(AR) rcs $@ $^
+
+test: $(OUT)/test_draw $(OUT)/test_display
+	./$(OUT)/test_draw
+	./$(OUT)/test_display
+
+$(OUT)/test_draw: tests/test_draw.c src/canvas.c $(HDRS)
+	@mkdir -p $(OUT)
+	$(HOSTCC) tests/test_draw.c src/canvas.c -o $@
+
+$(OUT)/test_display: tests/test_display.c tests/stub_bus.c tests/stub_bus.h $(DRIVERS) $(HDRS)
+	@mkdir -p $(OUT)
+	$(HOSTCC) -Itests tests/test_display.c tests/stub_bus.c $(DRIVERS) -o $@
+
+clean:
+	rm -f $(OUT)/*.o $(OUT)/libbaogfx.a $(OUT)/test_draw $(OUT)/test_display
