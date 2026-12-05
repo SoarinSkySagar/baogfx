@@ -196,3 +196,89 @@ void dma_init(unsigned div) {
     wait_cmd();
 }
 
+// ---- streaming the IFRAM framebuffer (fast path) ---------------------------------------------
+enum { MODE_FRAME, MODE_RECT };
+static int active, mode, next, nseg, end_sent;
+static int rect_x, rect_y, rect_w;
+static uint32_t started, timeout_ms;
+
+static void feed(void) {
+    uint32_t addr, bytes;
+    if (mode == MODE_FRAME) { addr = chunk[next].addr; bytes = chunk[next].bytes; }
+    else { addr = row_addr[rect_y + next] + (uint32_t)rect_x * 2; bytes = (uint32_t)rect_w * 2; }
+    next++;
+    uint32_t c = c_tx(16, bytes / 2);
+    send_cmds(&c, 1);
+    R(TX_SADDR) = addr;
+    R(TX_SIZE) = bytes;
+    R(TX_CFG) = CFG_EN | SZ16 | CFG_BP;
+}
+
+static void begin(int m, int segments, uint32_t bytes) {
+    wait_cmd();
+    wait_tx();
+    pins_to_spim();
+    bus_pin_write(dc_pin, 1);  // pixel data
+    uint32_t s = c_start();
+    send_cmds(&s, 1);
+    wait_cmd();
+    mode = m;
+    nseg = segments;
+    next = 0;
+    end_sent = 0;
+    active = 1;
+    started = bg_now_ms();
+    timeout_ms = (bytes * 8u * spi_div) / 50000u * 2u + 200u;
+    feed();
+}
+
+void dma_frame(void) { begin(MODE_FRAME, nchunks, total_bytes); }
+
+void dma_rect(int x, int y, int w, int h) {
+    rect_x = x; rect_y = y; rect_w = w;
+    begin(MODE_RECT, h, (uint32_t)w * (uint32_t)h * 2);
+}
+
+void dma_poll(void) {
+    if (!active) return;
+    if (busy_tx() || busy_cmd()) {
+        if (bg_now_ms() - started > timeout_ms) { bus_err |= 4; active = 0; }
+        return;
+    }
+    if (next < nseg) {
+        feed();
+    } else if (!end_sent) {
+        uint32_t e = c_end();
+        send_cmds(&e, 1);
+        end_sent = 1;
+    } else {
+        active = 0;
+    }
+}
+
+int dma_busy(void) { dma_poll(); return active; }
+void dma_wait(void) { while (dma_busy()) {} }
+
+// Blocking 8-bit DMA of bytes that already sit in IFRAM (e.g. the staging buffer).
+static void dma_bytes(const uint8_t *p, int n) {
+    wait_cmd();
+    wait_tx();
+    pins_to_spim();
+    uint32_t s = c_start();
+    send_cmds(&s, 1);
+    wait_cmd();
+    for (int done = 0; done < n;) {
+        int len = n - done > 32768 ? 32768 : n - done;
+        uint32_t c = c_tx(8, (uint32_t)len);
+        send_cmds(&c, 1);
+        R(TX_SADDR) = (uint32_t)(p + done);
+        R(TX_SIZE) = (uint32_t)len;
+        R(TX_CFG) = CFG_EN | SZ8 | CFG_BP;
+        wait_tx();
+        done += len;
+    }
+    uint32_t e = c_end();
+    send_cmds(&e, 1);
+    wait_cmd();
+}
+
