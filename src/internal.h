@@ -87,3 +87,28 @@ void bg_mono_page(bg_display_t *d, int page, int columns, uint8_t *out);
 uint8_t *bg_staging(void);
 #define BG_STAGING_BYTES 4096
 
+// ---- bus_spi.c: GPIO bit-bang and the SPIM2 uDMA ------------------------------------------
+void bus_pin_output(bg_pin_t p);
+void bus_pin_input(bg_pin_t p);
+void bus_pin_write(bg_pin_t p, int v);
+int bus_pin_read(bg_pin_t p);
+void bus_gpio_mode(void);  // wait for the DMA, hand the SPI pins back to GPIO
+void spi_set_dc(bg_pin_t dc);
+
+int fb_layout(int w, int h);  // place framebuffer rows in IFRAM; 0 or -1
+uint16_t *fb_row(int y);
+uint32_t fb_capacity(void);   // bytes of IFRAM available for a framebuffer
+
+void dma_init(unsigned div);
+void dma_frame(void);
+void dma_rect(int x, int y, int w, int h);
+void dma_poll(void);
+int dma_busy(void);
+void dma_wait(void);
+extern int bus_err;
+extern int bus_use_dma;
+
+uint32_t bg_now_ms(void);
+void bg_sleep_ms(uint32_t ms);
+
+#endif
