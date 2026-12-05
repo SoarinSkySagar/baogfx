@@ -1,0 +1,43 @@
+// Internal interfaces between the baogfx source files. Not part of the API.
+#ifndef BAOGFX_INTERNAL_H
+#define BAOGFX_INTERNAL_H
+
+#include "baogfx.h"
+
+// ---- GPIO registers (16-bit), from baochip-sdk/src/gpio.rs. Port B = 0, C = 1 ----
+#define BG_GPIO_OUT(port) (*(volatile uint16_t *)(0x5012f134u + 4u * (port)))
+#define BG_GPIO_OE(port)  (*(volatile uint16_t *)(0x5012f14cu + 4u * (port)))
+#define BG_GPIO_PU(port)  (*(volatile uint16_t *)(0x5012f164u + 4u * (port)))
+#define BG_GPIO_IN(port)  (*(volatile uint16_t *)(0x5012f17cu + 4u * (port)))
+#define BG_AFSEL(port, pin) (*(volatile uint16_t *)(0x5012f008u + 8u * (port) + ((pin) >= 8 ? 4u : 0u)))
+#define BG_PIN_NONE(p) ((p).port == 0xFF)
+
+// ---- a bus: how bytes travel (plug-in point #1) ------------------------------------
+struct bg_bus {
+    const char *name;
+    int (*init)(bg_display_t *d);  // 0 ok
+    // Send bytes as commands (data = 0) or as data (data = 1). SPI: DC line.
+    // I2C: one transaction with control byte 0x00 / 0x40.
+    void (*write)(bg_display_t *d, int data, const uint8_t *bytes, int n);
+};
+extern const struct bg_bus bg_bus_spi, bg_bus_i2c;
+
+// ---- a controller driver: what the bytes mean (plug-in point #2) --------------------
+struct bg_controller {
+    const char *name;
+    int buses;  // BG_BUS_SPI | BG_BUS_I2C it can be used on
+    // From d->cfg and d->panel, compute d->w, d->h, d->xoff, d->yoff, d->orient.
+    void (*geometry)(bg_display_t *d);
+    void (*init)(bg_display_t *d);         // reset + power-up + apply all settings
+    void (*orientation)(bg_display_t *d);  // send what geometry computed
+    // Send part of the framebuffer, converting to the wire format. Every controller
+    // has one; the SPI + DMA + RGB565 fast path in display.c bypasses it.
+    void (*flush)(bg_display_t *d, int x, int y, int w, int h);
+    // Only for controllers that use the generic RGB window + stream (else NULL).
+    void (*window)(bg_display_t *d, int x0, int y0, int x1, int y1);
+    void (*invert)(bg_display_t *d, int on);
+    int (*refresh)(bg_display_t *d, int hz);  // returns the real rate; NULL: not supported
+    void (*sleep)(bg_display_t *d, int asleep);
+    void (*tearing)(bg_display_t *d, int on);  // NULL: no TE output
+    int (*contrast)(bg_display_t *d, int level);  // NULL: not supported
+};
