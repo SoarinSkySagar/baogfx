@@ -195,3 +195,35 @@ void bg_display_info(bg_display_t *d, bg_info_t *o) {
 }
 
 bg_canvas_t *bg_display_canvas(bg_display_t *d) { return &d->canvas; }
+
+// ---- generic RGB flush: window, then rows converted through the staging buffer ------------------
+void bg_flush_rgb(bg_display_t *d, int x, int y, int w, int h) {
+    d->ctrl->window(d, x, y, x + w - 1, y + h - 1);
+    int bpp = d->format == BG_RGB666 ? 3 : 2;
+    int row_bytes = w * bpp;
+    int rows_per_batch = BG_STAGING_BYTES / row_bytes;
+    if (rows_per_batch < 1) rows_per_batch = 1;  // (never: 4 KB holds a 480-pixel 18-bit row)
+    uint8_t *buf = bg_staging();
+    for (int r = 0; r < h;) {
+        int n = h - r < rows_per_batch ? h - r : rows_per_batch;
+        uint8_t *o = buf;
+        for (int j = 0; j < n; j++) {
+            const uint16_t *src = bg_canvas_row(&d->canvas, y + r + j) + x;
+            for (int i = 0; i < w; i++) {
+                uint16_t c = src[i];
+                if (bpp == 2) {
+                    *o++ = (uint8_t)(c >> 8);
+                    *o++ = (uint8_t)c;
+                } else {  // RGB666: 6 bits per channel, left-aligned in a byte
+                    unsigned r5 = c >> 11, g6 = (c >> 5) & 0x3F, b5 = c & 0x1F;
+                    *o++ = (uint8_t)(((r5 << 1) | (r5 >> 4)) << 2);
+                    *o++ = (uint8_t)(g6 << 2);
+                    *o++ = (uint8_t)(((b5 << 1) | (b5 >> 4)) << 2);
+                }
+            }
+        }
+        d->bus->write(d, 1, buf, (int)(o - buf));
+        r += n;
+    }
+}
+
