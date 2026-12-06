@@ -317,3 +317,63 @@ void bg_display_present_rect(bg_display_t *d, int x, int y, int w, int h) {
     count_frame(d);
 }
 
+// ---- settings after creation -----------------------------------------------------------------
+int bg_display_set_rotation(bg_display_t *d, int rotation) {
+    if (rotation < 0 || rotation > 3) return -1;
+    bg_display_wait(d);
+    int old = d->cfg.rotation;
+    d->cfg.rotation = rotation;
+    d->ctrl->geometry(d);
+    if (setup_framebuffer(d)) {  // cannot happen for a panel that fit before, but be safe
+        d->cfg.rotation = old;
+        d->ctrl->geometry(d);
+        setup_framebuffer(d);
+        return -1;
+    }
+    bus_gpio_mode();
+    d->ctrl->orientation(d);
+    bg_clear(&d->canvas, BG_BLACK);
+    return 0;
+}
+
+void bg_display_set_backlight(bg_display_t *d, int on) {
+    d->backlight = on != 0;
+    d->dimmed = 0;
+    bus_pin_write(d->cfg.backlight, d->backlight);
+}
+
+void bg_display_set_invert(bg_display_t *d, int on) {
+    bg_display_wait(d);
+    bus_gpio_mode();
+    d->invert = on != 0;
+    d->ctrl->invert(d, d->invert);
+}
+
+int bg_display_set_refresh(bg_display_t *d, int hz) {
+    if (!d->ctrl->refresh) return 0;
+    bg_display_wait(d);
+    bus_gpio_mode();
+    d->refresh_hz = d->ctrl->refresh(d, hz);
+    return d->refresh_hz;
+}
+
+int bg_display_set_contrast(bg_display_t *d, int level) {
+    if (!d->ctrl->contrast) return -1;
+    bg_display_wait(d);
+    bus_gpio_mode();
+    return d->ctrl->contrast(d, level);
+}
+
+void bg_display_set_fps_limit(bg_display_t *d, int fps) { d->cfg.fps_limit = fps < 0 ? 0 : fps; }
+
+void bg_display_sleep(bg_display_t *d, int asleep) {
+    bg_display_wait(d);
+    bus_gpio_mode();
+    d->ctrl->sleep(d, asleep);
+    d->asleep = asleep != 0;
+    bus_pin_write(d->cfg.backlight, asleep ? 0 : d->backlight);
+}
+
+int bg_display_error(bg_display_t *d) { (void)d; return bus_err; }
+void bg_display_clear_error(bg_display_t *d) { (void)d; bus_err = 0; }
+
