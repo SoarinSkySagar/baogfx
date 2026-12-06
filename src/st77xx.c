@@ -199,3 +199,50 @@ const struct bg_controller bg_ctrl_ili9341 = {
     invert, ili9341_refresh, sleep_, tearing, 0,
 };
 
+// =============================================================================================
+// ILI9488 over SPI: only takes 18-bit colour (3 bytes per pixel); the driver
+// converts from the RGB565 canvas as it sends. (Sequence after TFT_eSPI.)
+// =============================================================================================
+static const uint8_t ili9488_seq[] = {
+    0x01, 0, 0xFE, 15,                         // SWRESET
+    0xE0, 15, 0x00, 0x03, 0x09, 0x08, 0x16, 0x0A, 0x3F, 0x78, 0x4C, 0x09, 0x0A, 0x08, 0x16, 0x1A, 0x0F,
+    0xE1, 15, 0x00, 0x16, 0x19, 0x03, 0x0F, 0x05, 0x32, 0x45, 0x46, 0x04, 0x0E, 0x0D, 0x35, 0x37, 0x0F,
+    0xC0, 2, 0x17, 0x15,                       // power control 1
+    0xC1, 1, 0x41,                             // power control 2
+    0xC5, 3, 0x00, 0x12, 0x80,                 // VCOM
+    0x3A, 1, 0x66,                             // COLMOD: 18 bits per pixel
+    0xB0, 1, 0x00,                             // interface mode
+    0xB1, 1, 0xA0,                             // frame rate ~60 Hz
+    0xB4, 1, 0x02,                             // display inversion control
+    0xB6, 3, 0x02, 0x02, 0x3B,                 // display function control
+    0xB7, 1, 0xC6,                             // entry mode
+    0xF7, 4, 0xA9, 0x51, 0x2C, 0x82,           // adjust control 3
+    0x11, 0, 0xFE, 12,                         // SLPOUT
+    0xFF,
+};
+static void ili9488_init(bg_display_t *d) {
+    hw_reset(d);
+    run(d, ili9488_seq);
+    common_tail(d);
+}
+const struct bg_controller bg_ctrl_ili9488 = {
+    "ILI9488", BG_BUS_SPI, geometry, ili9488_init, orientation, bg_flush_rgb, window,
+    invert, 0, sleep_, tearing, 0,
+};
+
+// =============================================================================================
+// Panel presets: { name, controller, w, h, ram_w, ram_h, off_x, off_y, invert, bgr, format, variant }
+// =============================================================================================
+const bg_panel_t bg_panel_st7789_240x280 = { "ST7789 1.69in 240x280 IPS", &bg_ctrl_st7789, 240, 280, 240, 320, 0, 20, 1, 0, BG_RGB565, 0 };
+const bg_panel_t bg_panel_st7789_240x240 = { "ST7789 1.3in 240x240 IPS", &bg_ctrl_st7789, 240, 240, 240, 320, 0, 0, 1, 0, BG_RGB565, 0 };
+const bg_panel_t bg_panel_st7789_240x320 = { "ST7789 2.0in 240x320 IPS", &bg_ctrl_st7789, 240, 320, 240, 320, 0, 0, 1, 0, BG_RGB565, 0 };
+const bg_panel_t bg_panel_st7789_135x240 = { "ST7789 1.14in 135x240 IPS", &bg_ctrl_st7789, 135, 240, 240, 320, 52, 40, 1, 0, BG_RGB565, 0 };
+const bg_panel_t bg_panel_st7789_170x320 = { "ST7789 1.9in 170x320 IPS", &bg_ctrl_st7789, 170, 320, 240, 320, 35, 0, 1, 0, BG_RGB565, 0 };
+const bg_panel_t bg_panel_st7789_172x320 = { "ST7789 1.47in 172x320 IPS", &bg_ctrl_st7789, 172, 320, 240, 320, 34, 0, 1, 0, BG_RGB565, 0 };
+// ST7735: red/black-tab modules map the glass 1:1 onto a 128x160 RAM; green-tab and
+// the 0.96" use the 132x162 RAM with offsets.
+const bg_panel_t bg_panel_st7735_128x160 = { "ST7735 1.8in 128x160 red/black tab", &bg_ctrl_st7735, 128, 160, 128, 160, 0, 0, 0, 0, BG_RGB565, 0 };
+const bg_panel_t bg_panel_st7735_128x160_green = { "ST7735 1.8in 128x160 green tab", &bg_ctrl_st7735, 128, 160, 132, 162, 2, 1, 0, 1, BG_RGB565, 0 };
+const bg_panel_t bg_panel_st7735_80x160 = { "ST7735 0.96in 80x160 IPS", &bg_ctrl_st7735, 80, 160, 132, 162, 26, 1, 1, 1, BG_RGB565, 0 };
+const bg_panel_t bg_panel_ili9341_240x320 = { "ILI9341 240x320", &bg_ctrl_ili9341, 240, 320, 240, 320, 0, 0, 0, 1, BG_RGB565, 0 };
+const bg_panel_t bg_panel_ili9488_320x480 = { "ILI9488 3.5in 320x480", &bg_ctrl_ili9488, 320, 480, 320, 480, 0, 0, 0, 1, BG_RGB666, 0 };
