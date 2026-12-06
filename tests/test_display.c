@@ -224,3 +224,124 @@ int main(void) {
     CHECK(w && w->n == 2 && w->bytes[0] == 0x12 && w->bytes[1] == 0x34, "RGB565 goes out high byte first");
     bg_display_destroy(d);
 
+    // ---------------------------------------------------------------- mono: SSD1306 over I2C
+    cfg = bg_config_defaults(&bg_panel_ssd1306_128x64);
+    cfg.bus = BG_BUS_I2C;
+    cfg.reset = BG_NO_PIN;
+    stub_reset();
+    d = bg_display_create(&cfg);
+    bg_display_info(d, &info);
+    CHECK(d && info.width == 128 && info.height == 64 && info.format == BG_MONO && info.bus == BG_BUS_I2C,
+          "SSD1306 128x64 over I2C");
+    CHECK(all_on_bus(BG_BUS_I2C), "every byte went over I2C");
+    CHECK(has_cmds((const uint8_t[]){ 0xA8, 0x3F }, 2) && has_cmds((const uint8_t[]){ 0xDA, 0x12 }, 2),
+          "multiplex 64 and COM pins 0x12");
+    CHECK(has_cmds((const uint8_t[]){ 0x8D, 0x14 }, 2), "charge pump on");
+    CHECK(has_cmds((const uint8_t[]){ 0x81, 128 }, 2), "default contrast 128");
+    c = bg_display_canvas(d);
+    bg_clear(c, BG_BLACK);
+    bg_pixel(c, 0, 0, BG_WHITE);
+    bg_pixel(c, 0, 7, BG_WHITE);
+    bg_pixel(c, 5, 8, BG_WHITE);
+    bg_pixel(c, 9, 0, BG_RGB(40, 40, 40));  // dark: stays off
+    stub_reset();
+    bg_display_present(d);
+    w = data_write(0);
+    CHECK(w && w->n == 1024 && count_data_writes() == 1, "one 1024-byte data transfer");
+    CHECK(w && w->bytes[0] == 0x81, "column 0, page 0: rows 0 and 7 lit");
+    CHECK(w && w->bytes[128 + 5] == 0x01, "column 5, page 1: row 8 lit");
+    CHECK(w && w->bytes[9] == 0, "dark grey is off");
+    CHECK(has_cmds((const uint8_t[]){ 0x21, 0x00, 0x7F, 0x22, 0x00, 0x07 }, 6), "column and page range set");
+    CHECK(bg_display_set_contrast(d, 200) == 200 && has_cmds((const uint8_t[]){ 0x81, 200 }, 2), "contrast 200");
+    bg_display_destroy(d);
+
+    // rotation in software: 90 degrees -> 64x128 canvas, (0,0) lands at panel column 127
+    cfg.rotation = BG_ROTATE_90;
+    d = bg_display_create(&cfg);
+    bg_display_info(d, &info);
+    CHECK(info.width == 64 && info.height == 128, "SSD1306 rotated is 64x128");
+    c = bg_display_canvas(d);
+    bg_clear(c, BG_BLACK);
+    bg_pixel(c, 0, 0, BG_WHITE);
+    stub_reset();
+    bg_display_present(d);
+    w = data_write(0);
+    CHECK(w && w->bytes[127] == 0x01 && w->bytes[0] == 0, "rotated (0,0) -> panel column 127, row 0");
+    bg_display_destroy(d);
+
+    // 128x32 variant
+    cfg = bg_config_defaults(&bg_panel_ssd1306_128x32);
+    cfg.bus = BG_BUS_I2C;
+    stub_reset();
+    d = bg_display_create(&cfg);
+    CHECK(has_cmds((const uint8_t[]){ 0xA8, 0x1F }, 2) && has_cmds((const uint8_t[]){ 0xDA, 0x02 }, 2),
+          "128x32: multiplex 32, COM pins 0x02");
+    stub_reset();
+    bg_display_present(d);
+    CHECK(data_write(0) && data_write(0)->n == 512, "128x32 frame is 512 bytes");
+    bg_display_destroy(d);
+
+    // ---------------------------------------------------------------- mono: SH1106 (SPI), SH1107
+    cfg = bg_config_defaults(&bg_panel_sh1106_128x64);
+    d = bg_display_create(&cfg);
+    bg_clear(bg_display_canvas(d), BG_BLACK);
+    stub_reset();
+    bg_display_present(d);
+    CHECK(all_on_bus(BG_BUS_SPI) && count_data_writes() == 8, "SH1106 over SPI: 8 pages");
+    CHECK(has_cmds((const uint8_t[]){ 0xB3, 0x02, 0x10 }, 3), "SH1106 page 3 at column 2");
+    CHECK(data_write(0)->n == 128, "128 bytes per page");
+    bg_display_destroy(d);
+
+    cfg = bg_config_defaults(&bg_panel_sh1107_128x128);
+    d = bg_display_create(&cfg);
+    c = bg_display_canvas(d);
+    bg_clear(c, BG_BLACK);
+    bg_pixel(c, 3, 9, BG_WHITE);  // column 3, page 1, bit 1
+    stub_reset();
+    bg_display_present(d);
+    CHECK(count_data_writes() == 128 && data_write(0)->n == 16, "SH1107: 128 columns of 16 bytes");
+    CHECK(data_write(3)->bytes[1] == 0x02, "SH1107 column 3, page 1, bit 1");
+    CHECK(has_cmds((const uint8_t[]){ 0xB0, 0x03, 0x10 }, 3), "SH1107 column 3 address");
+    bg_display_destroy(d);
+
+    // ---------------------------------------------------------------- refused settings
+    cfg = bg_config_defaults(&bg_panel_st7789_240x280);
+    cfg.bus = BG_BUS_I2C;
+    CHECK(bg_display_create(&cfg) == 0 && strstr(bg_last_error(), "cannot be used over I2C"), "ST7789 over I2C refused");
+    cfg = bg_config_defaults(&bg_panel_ssd1306_128x64);
+    cfg.bus = BG_BUS_I2C;
+    cfg.scl = cfg.sda;
+    CHECK(bg_display_create(&cfg) == 0 && strstr(bg_last_error(), "two different pins"), "I2C needs two pins");
+    cfg = bg_config_defaults(&bg_panel_ssd1306_128x64);
+    cfg.bus = BG_BUS_I2C;
+    cfg.i2c_addr = 0x80;
+    CHECK(bg_display_create(&cfg) == 0 && strstr(bg_last_error(), "i2c_addr"), "bad I2C address refused");
+    cfg = bg_config_defaults(&bg_panel_st7789_240x280);
+    cfg.color_format = BG_RGB444;
+    CHECK(bg_display_create(&cfg) == 0 && strstr(bg_last_error(), "only takes RGB565"), "RGB444 refused");
+    cfg = bg_config_defaults(&bg_panel_st7789_240x280);
+    cfg.refresh_hz = 200;
+    CHECK(bg_display_create(&cfg) == 0 && strstr(bg_last_error(), "refresh_hz"), "refresh out of range refused");
+    cfg = bg_config_defaults(&bg_panel_st7789_240x280);
+    cfg.tear_sync = 1;
+    CHECK(bg_display_create(&cfg) == 0 && strstr(bg_last_error(), "te pin"), "tear_sync without a te pin refused");
+    cfg = bg_config_defaults(0);
+    CHECK(bg_display_create(&cfg) == 0 && strstr(bg_last_error(), "panel"), "missing panel refused");
+    cfg = bg_config_defaults(&bg_panel_st7789_240x280);
+    cfg.dc = BG_PB(20);
+    CHECK(bg_display_create(&cfg) == 0 && strstr(bg_last_error(), "pin"), "bad pin refused");
+
+    // ---------------------------------------------------------------- stats and console
+    cfg = bg_config_defaults(&bg_panel_st7789_240x280);
+    d = bg_display_create(&cfg);
+    for (int i = 0; i < 5; i++) bg_display_present(d);
+    bg_display_info(d, &info);
+    CHECK(info.frames == 5, "frames counted");
+    stub_reset();
+    bg_console_print(d, "A");
+    CHECK(pixel_bytes() == BG_FONT_W * BG_FONT_H * 2, "console sends one 6x10 cell");
+    bg_display_destroy(d);
+
+    printf("display: %d checks, %d failed\n", checks, fails);
+    return fails != 0;
+}
