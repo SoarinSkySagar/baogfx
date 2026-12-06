@@ -90,3 +90,108 @@ static int setup_framebuffer(bg_display_t *d) {
     return 0;
 }
 
+// ---- create ------------------------------------------------------------------------------------
+static int pin_ok(bg_pin_t p) { return BG_PIN_NONE(p) || (p.port <= BG_PORT_C && p.pin < 16); }
+
+bg_display_t *bg_display_create(const bg_config_t *cfg) {
+    if (display_in_use) return fail("a display already exists (there is one SPIM2 and one IFRAM)");
+    if (!cfg || !cfg->panel || !cfg->panel->controller) return fail("config.panel is missing");
+    const bg_panel_t *panel = cfg->panel;
+    const struct bg_controller *ctrl = panel->controller;
+    if (cfg->bus != BG_BUS_SPI && cfg->bus != BG_BUS_I2C) return fail("bus must be BG_BUS_SPI or BG_BUS_I2C");
+    if (!(ctrl->buses & cfg->bus)) {
+        snprintf(error_buf, sizeof error_buf, "bus: %s cannot be used over %s", ctrl->name,
+                 cfg->bus == BG_BUS_I2C ? "I2C" : "SPI");
+        return fail(error_buf);
+    }
+    int format = cfg->color_format == BG_PANEL_DEFAULT ? panel->format : cfg->color_format;
+    if (format != panel->format) {
+        snprintf(error_buf, sizeof error_buf, "color_format: %s only takes %s", ctrl->name,
+                 format_name(panel->format));
+        return fail(error_buf);
+    }
+    if (cfg->rotation < 0 || cfg->rotation > 3) return fail("rotation must be 0..3 (BG_ROTATE_*)");
+    if (cfg->refresh_hz < 39 || cfg->refresh_hz > 119) return fail("refresh_hz must be 39..119");
+    if (cfg->fps_limit < 0 || cfg->fps_limit > 1000) return fail("fps_limit must be 0..1000");
+    if (!pin_ok(cfg->dc) || !pin_ok(cfg->reset) || !pin_ok(cfg->backlight) || !pin_ok(cfg->te) ||
+        !pin_ok(cfg->sda) || !pin_ok(cfg->scl))
+        return fail("a pin is not on port B or C, or its number is over 15");
+    if (cfg->tear_sync && (BG_PIN_NONE(cfg->te) || !ctrl->tearing))
+        return fail("tear_sync needs the te pin and a controller with a TE output");
+    if (cfg->bus == BG_BUS_SPI) {
+        if (BG_PIN_NONE(cfg->dc)) return fail("SPI panels need the dc pin");
+        if (cfg->spi_hz == 0) return fail("spi_hz must be > 0");
+    } else {
+        if (BG_PIN_NONE(cfg->sda) || BG_PIN_NONE(cfg->scl) ||
+            (cfg->sda.port == cfg->scl.port && cfg->sda.pin == cfg->scl.pin))
+            return fail("I2C needs two different pins, sda and scl");
+        if (cfg->i2c_addr < 0x08 || cfg->i2c_addr > 0x77) return fail("i2c_addr must be 0x08..0x77");
+        if (cfg->i2c_hz < 10000 || cfg->i2c_hz > 1000000) return fail("i2c_hz must be 10 kHz..1 MHz");
+    }
+
+    bg_display_t *d = &the_display;
+    *d = (struct bg_display){ 0 };
+    d->cfg = *cfg;
+    d->panel = panel;
+    d->ctrl = ctrl;
+    d->bus = cfg->bus == BG_BUS_I2C ? &bg_bus_i2c : &bg_bus_spi;
+    d->format = format;
+    d->invert = cfg->invert == BG_PANEL_DEFAULT ? panel->invert : cfg->invert;
+    d->bgr = cfg->bgr == BG_PANEL_DEFAULT ? panel->bgr : cfg->bgr;
+
+    // SCK = 50 MHz / div; never faster than asked, and at least /2 (25 MHz)
+    unsigned div = (SPIM_BASE_HZ + cfg->spi_hz - 1) / (cfg->spi_hz ? cfg->spi_hz : 1);
+    if (div < 2) div = 2;
+    if (cfg->bus == BG_BUS_SPI && div > 255) return fail("spi_hz too low (minimum 196 kHz)");
+    d->spi_div = div;
+
+    ctrl->geometry(d);
+    if (setup_framebuffer(d)) return fail(error_buf);
+    d->direct = cfg->bus == BG_BUS_SPI && cfg->use_dma && format == BG_RGB565 && !d->ram_fb;
+
+    bus_use_dma = cfg->bus == BG_BUS_SPI && cfg->use_dma;
+    bus_err = 0;
+    if (d->bus->init(d)) return fail("bus initialisation failed");
+    bus_pin_output(cfg->backlight);
+    bus_pin_input(cfg->te);
+    ctrl->init(d);
+    if (bus_use_dma) dma_init(div);
+    d->con_fg = BG_WHITE;
+    d->con_bg = BG_BLACK;
+    d->last_present = bg_now_ms();
+    d->fps_t0 = d->last_present;
+    bg_display_set_backlight(d, cfg->backlight_on);
+    display_in_use = 1;
+    last_error = "";
+    return d;
+}
+
+void bg_display_destroy(bg_display_t *d) {
+    if (!d) return;
+    bg_display_wait(d);
+    bg_display_set_backlight(d, 0);
+    bus_gpio_mode();
+    d->ctrl->sleep(d, 1);
+    display_in_use = 0;
+}
+
+void bg_display_info(bg_display_t *d, bg_info_t *o) {
+    o->panel = d->panel->name;
+    o->width = d->w;
+    o->height = d->h;
+    o->rotation = d->cfg.rotation;
+    o->pixel_aspect_x = 1;  // every preset here has square pixels
+    o->pixel_aspect_y = 1;
+    o->bus = d->cfg.bus;
+    o->format = d->format;
+    o->spi_hz = d->cfg.bus == BG_BUS_SPI ? SPIM_BASE_HZ / d->spi_div : 0;
+    o->refresh_hz = d->refresh_hz;
+    o->dma = d->direct;
+    o->bytes_per_frame = d->format == BG_MONO ? (uint32_t)(d->w * d->h / 8)
+                       : (uint32_t)(d->w * d->h) * (d->format == BG_RGB666 ? 3u : 2u);
+    o->frames = d->frames;
+    o->fps = d->fps;
+    o->last_send_ms = d->last_send_ms;
+}
+
+bg_canvas_t *bg_display_canvas(bg_display_t *d) { return &d->canvas; }
