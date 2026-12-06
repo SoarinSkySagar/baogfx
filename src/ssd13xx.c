@@ -81,3 +81,45 @@ void bg_mono_page(bg_display_t *d, int page, int columns, uint8_t *out) {
     }
 }
 
+// =============================================================================================
+// SSD1306: horizontal addressing, the whole frame in one data transfer
+// =============================================================================================
+static void ssd1306_init(bg_display_t *d) {
+    hw_reset(d);
+    int h = d->panel->height;
+    uint8_t seq[] = {
+        0xAE,                    // display off
+        0xD5, 0x80,              // clock divide / oscillator
+        0xA8, (uint8_t)(h - 1),  // multiplex ratio
+        0xD3, 0x00,              // display offset
+        0x40,                    // start line 0
+        0x8D, 0x14,              // charge pump on (internal VCC)
+        0x20, 0x00,              // horizontal addressing
+        0xA1,                    // segment remap (column 127 = SEG0)
+        0xC8,                    // COM scan from the bottom
+        0xDA, d->panel->variant, // COM pins: 0x12 for 64 rows, 0x02 for 32
+        0xD9, 0xF1,              // pre-charge
+        0xDB, 0x40,              // VCOMH deselect
+        0xA4,                    // show RAM
+        0x2E,                    // scrolling off
+    };
+    bg_cmds(d, seq, sizeof seq);
+    contrast(d, d->cfg.contrast);
+    invert(d, d->invert);
+    sleep_(d, 0);
+}
+
+static void ssd1306_flush(bg_display_t *d, int x, int y, int w, int h) {
+    (void)x; (void)y; (void)w; (void)h;  // always the whole (tiny) frame
+    int cols = d->panel->width, pages = d->panel->height / 8;
+    uint8_t *buf = bg_staging();
+    for (int p = 0; p < pages; p++) bg_mono_page(d, p, cols, buf + p * cols);
+    uint8_t addr[] = { 0x21, 0x00, (uint8_t)(cols - 1), 0x22, 0x00, (uint8_t)(pages - 1) };
+    bg_cmds(d, addr, sizeof addr);
+    d->bus->write(d, 1, buf, cols * pages);
+}
+
+const struct bg_controller bg_ctrl_ssd1306 = {
+    "SSD1306", BG_BUS_SPI | BG_BUS_I2C, geometry, ssd1306_init, orientation, ssd1306_flush, 0,
+    invert, 0, sleep_, 0, contrast,
+};
