@@ -377,3 +377,67 @@ void bg_display_sleep(bg_display_t *d, int asleep) {
 int bg_display_error(bg_display_t *d) { (void)d; return bus_err; }
 void bg_display_clear_error(bg_display_t *d) { (void)d; bus_err = 0; }
 
+// ---- console: text drawn into the framebuffer and sent straight away ---------------------------
+static int con_cols(bg_display_t *d) { return d->w / BG_FONT_W; }
+static int con_rows(bg_display_t *d) { return d->h / BG_FONT_H; }
+
+void bg_console_color(bg_display_t *d, uint16_t fg, uint16_t bg) { d->con_fg = fg; d->con_bg = bg; }
+void bg_console_goto(bg_display_t *d, int col, int row) { d->con_col = col; d->con_row = row; }
+
+void bg_console_clear(bg_display_t *d, uint16_t bg) {
+    bg_display_wait(d);
+    bg_clear(&d->canvas, bg);
+    bg_display_present(d);
+    d->con_col = d->con_row = 0;
+}
+
+// Send one character cell. RGB panels: window + the cell's pixels from a stack
+// buffer, over GPIO (the path proven on the board). Mono: the whole small frame.
+static void con_send_cell(bg_display_t *d, int x0, int y0) {
+    if (!d->ctrl->window) {
+        d->ctrl->flush(d, 0, 0, d->w, d->h);
+        return;
+    }
+    uint8_t px[BG_FONT_W * BG_FONT_H * 3];
+    int n = 0;
+    for (int y = 0; y < BG_FONT_H; y++) {
+        const uint16_t *row = bg_canvas_row(&d->canvas, y0 + y) + x0;
+        for (int x = 0; x < BG_FONT_W; x++) {
+            uint16_t c = row[x];
+            if (d->format == BG_RGB666) {
+                unsigned r5 = c >> 11, g6 = (c >> 5) & 0x3F, b5 = c & 0x1F;
+                px[n++] = (uint8_t)(((r5 << 1) | (r5 >> 4)) << 2);
+                px[n++] = (uint8_t)(g6 << 2);
+                px[n++] = (uint8_t)(((b5 << 1) | (b5 >> 4)) << 2);
+            } else {
+                px[n++] = (uint8_t)(c >> 8);
+                px[n++] = (uint8_t)c;
+            }
+        }
+    }
+    d->ctrl->window(d, x0, y0, x0 + BG_FONT_W - 1, y0 + BG_FONT_H - 1);
+    d->bus->write(d, 1, px, n);
+}
+
+static void con_glyph(bg_display_t *d, char ch) {
+    int x0 = d->con_col * BG_FONT_W, y0 = d->con_row * BG_FONT_H;
+    char s[2] = { ch, 0 };
+    bg_display_wait(d);
+    bg_text(&d->canvas, x0, y0, s, d->con_fg, d->con_bg, 1);
+    bus_gpio_mode();
+    con_send_cell(d, x0, y0);
+}
+
+void bg_console_putc(bg_display_t *d, char ch) {
+    if (ch == '\n') { d->con_col = 0; d->con_row++; }
+    else if (ch == '\r') { d->con_col = 0; }
+    else {
+        if (d->con_col >= con_cols(d)) { d->con_col = 0; d->con_row++; }
+        if (d->con_row >= con_rows(d)) bg_console_clear(d, d->con_bg);
+        con_glyph(d, ch);
+        d->con_col++;
+    }
+    if (d->con_row >= con_rows(d)) bg_console_clear(d, d->con_bg);
+}
+
+void bg_console_print(bg_display_t *d, const char *s) { while (*s) bg_console_putc(d, *s++); }
