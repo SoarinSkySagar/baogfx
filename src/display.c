@@ -227,3 +227,93 @@ void bg_flush_rgb(bg_display_t *d, int x, int y, int w, int h) {
     }
 }
 
+// ---- presenting -----------------------------------------------------------------------------
+static void track_send(bg_display_t *d) {
+    if (d->sending && !dma_busy()) {
+        d->sending = 0;
+        d->last_send_ms = bg_now_ms() - d->send_start;
+    }
+}
+
+void bg_display_poll(bg_display_t *d) {
+    if (d->direct) { dma_poll(); track_send(d); }
+    if (d->cfg.dim_after_ms && d->backlight && !d->dimmed &&
+        bg_now_ms() - d->last_present > d->cfg.dim_after_ms) {
+        bus_pin_write(d->cfg.backlight, 0);
+        d->dimmed = 1;
+    }
+}
+
+int bg_display_busy(bg_display_t *d) {
+    bg_display_poll(d);
+    return d->direct && dma_busy();
+}
+
+void bg_display_wait(bg_display_t *d) {
+    while (bg_display_busy(d)) {}
+}
+
+static void before_present(bg_display_t *d) {
+    if (d->cfg.fps_limit) {
+        uint32_t interval = 1000u / (uint32_t)d->cfg.fps_limit;
+        while (bg_now_ms() - d->last_present < interval) bg_display_poll(d);
+    }
+    bg_display_wait(d);
+    bus_gpio_mode();
+    if (d->dimmed) { bus_pin_write(d->cfg.backlight, 1); d->dimmed = 0; }
+    if (d->cfg.tear_sync) {
+        // wait for the start of vertical blanking: TE low then high (max ~25 ms)
+        uint32_t t = bg_now_ms();
+        while (bus_pin_read(d->cfg.te) && bg_now_ms() - t < 25) {}
+        while (!bus_pin_read(d->cfg.te) && bg_now_ms() - t < 25) {}
+    }
+}
+
+static void count_frame(bg_display_t *d) {
+    uint32_t now = bg_now_ms();
+    d->last_present = now;
+    d->frames++;
+    d->fps_count++;
+    if (now - d->fps_t0 >= 1000) {
+        d->fps = (int)(d->fps_count * 1000u / (now - d->fps_t0));
+        d->fps_count = 0;
+        d->fps_t0 = now;
+    }
+}
+
+void bg_display_present_async(bg_display_t *d) {
+    before_present(d);
+    d->send_start = bg_now_ms();
+    if (d->direct) {
+        d->ctrl->window(d, 0, 0, d->w - 1, d->h - 1);
+        dma_frame();
+        d->sending = 1;
+    } else {
+        d->ctrl->flush(d, 0, 0, d->w, d->h);
+        d->last_send_ms = bg_now_ms() - d->send_start;
+    }
+    count_frame(d);
+}
+
+void bg_display_present(bg_display_t *d) {
+    bg_display_present_async(d);
+    bg_display_wait(d);
+}
+
+void bg_display_present_rect(bg_display_t *d, int x, int y, int w, int h) {
+    if (x < 0) { w += x; x = 0; }
+    if (y < 0) { h += y; y = 0; }
+    if (x + w > d->w) w = d->w - x;
+    if (y + h > d->h) h = d->h - y;
+    if (w <= 0 || h <= 0) return;
+    before_present(d);
+    if (d->direct) {
+        d->ctrl->window(d, x, y, x + w - 1, y + h - 1);
+        dma_rect(x, y, w, h);
+        dma_wait();
+    } else {
+        d->ctrl->flush(d, x, y, w, h);
+    }
+    count_frame(d);
+}
+
