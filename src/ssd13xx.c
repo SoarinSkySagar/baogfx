@@ -123,3 +123,88 @@ const struct bg_controller bg_ctrl_ssd1306 = {
     "SSD1306", BG_BUS_SPI | BG_BUS_I2C, geometry, ssd1306_init, orientation, ssd1306_flush, 0,
     invert, 0, sleep_, 0, contrast,
 };
+
+// =============================================================================================
+// SH1106: 132-column RAM, the 128 visible columns start at 2; page addressing only
+// =============================================================================================
+static void sh1106_init(bg_display_t *d) {
+    hw_reset(d);
+    uint8_t seq[] = {
+        0xAE, 0xD5, 0x80, 0xA8, 0x3F, 0xD3, 0x00, 0x40,
+        0xAD, 0x8B,  // DC-DC on
+        0xA1, 0xC8, 0xDA, 0x12,
+        0xD9, 0x22, 0xDB, 0x35, 0xA4,
+    };
+    bg_cmds(d, seq, sizeof seq);
+    contrast(d, d->cfg.contrast);
+    invert(d, d->invert);
+    sleep_(d, 0);
+}
+
+static void sh1106_flush(bg_display_t *d, int x, int y, int w, int h) {
+    (void)x; (void)y; (void)w; (void)h;
+    int cols = d->panel->width, pages = d->panel->height / 8, off = d->panel->offset_x;
+    uint8_t *buf = bg_staging();
+    for (int p = 0; p < pages; p++) {
+        bg_mono_page(d, p, cols, buf);
+        uint8_t a[] = { (uint8_t)(0xB0 | p), (uint8_t)(off & 0x0F), (uint8_t)(0x10 | (off >> 4)) };
+        bg_cmds(d, a, sizeof a);
+        d->bus->write(d, 1, buf, cols);
+    }
+}
+
+const struct bg_controller bg_ctrl_sh1106 = {
+    "SH1106", BG_BUS_SPI | BG_BUS_I2C, geometry, sh1106_init, orientation, sh1106_flush, 0,
+    invert, 0, sleep_, 0, contrast,
+};
+
+// =============================================================================================
+// SH1107 128x128: column addressing as in xous-core (each column = 16 bytes down)
+// =============================================================================================
+static void sh1107_init(bg_display_t *d) {
+    hw_reset(d);
+    uint8_t seq[] = {
+        0xAE,        // display off
+        0xAD, 0x80,  // DC-DC settings
+        0xDC, 0x00,  // start line 0
+        0xD3, 0x00,  // display offset 0
+        0x21,        // column addressing
+        0xA0,        // segment remap off
+        0xC8,        // COM scan inverted
+        0xA8, 0x7F,  // multiplex 128
+        0xD5, 0x60,  // clock divider 1, oscillator +5 %
+        0xD9, 0x22,  // charge periods
+        0xDB, 0x35,  // VCOMH deselect
+        0xB0,        // page 0
+        0xA4,        // show RAM
+    };
+    bg_cmds(d, seq, sizeof seq);
+    contrast(d, d->cfg.contrast);
+    invert(d, d->invert);
+    sleep_(d, 0);
+}
+
+static void sh1107_flush(bg_display_t *d, int x, int y, int w, int h) {
+    (void)x; (void)y; (void)w; (void)h;
+    int cols = d->panel->width, pages = d->panel->height / 8;  // 128 x 16
+    uint8_t *buf = bg_staging();                                 // [page][column]
+    for (int p = 0; p < pages; p++) bg_mono_page(d, p, cols, buf + p * cols);
+    uint8_t *col = buf + pages * cols;                           // one column's 16 bytes
+    for (int c = 0; c < cols; c++) {
+        for (int p = 0; p < pages; p++) col[p] = buf[p * cols + c];
+        uint8_t a[] = { 0xB0, (uint8_t)(c & 0x0F), (uint8_t)(0x10 | ((c >> 4) & 0x07)) };
+        bg_cmds(d, a, sizeof a);
+        d->bus->write(d, 1, col, pages);
+    }
+}
+
+const struct bg_controller bg_ctrl_sh1107 = {
+    "SH1107", BG_BUS_SPI | BG_BUS_I2C, geometry, sh1107_init, orientation, sh1107_flush, 0,
+    invert, 0, sleep_, 0, contrast,
+};
+
+// ---- presets: { name, controller, w, h, ram_w, ram_h, off_x, off_y, invert, bgr, format, variant }
+const bg_panel_t bg_panel_ssd1306_128x64 = { "SSD1306 128x64 OLED", &bg_ctrl_ssd1306, 128, 64, 128, 64, 0, 0, 0, 0, BG_MONO, 0x12 };
+const bg_panel_t bg_panel_ssd1306_128x32 = { "SSD1306 128x32 OLED", &bg_ctrl_ssd1306, 128, 32, 128, 32, 0, 0, 0, 0, BG_MONO, 0x02 };
+const bg_panel_t bg_panel_sh1106_128x64 = { "SH1106 128x64 OLED", &bg_ctrl_sh1106, 128, 64, 132, 64, 2, 0, 0, 0, BG_MONO, 0 };
+const bg_panel_t bg_panel_sh1107_128x128 = { "SH1107 128x128 OLED", &bg_ctrl_sh1107, 128, 128, 128, 128, 0, 0, 0, 0, BG_MONO, 0 };
