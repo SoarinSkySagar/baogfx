@@ -124,3 +124,78 @@ const struct bg_controller bg_ctrl_st7789 = {
     invert, st7789_refresh, sleep_, tearing, 0,
 };
 
+// =============================================================================================
+// ST7735 / ST7735S (sequence after Adafruit's "Rcmd" lists)
+// =============================================================================================
+static const uint8_t st7735_seq[] = {
+    0x01, 0, 0xFE, 15,                         // SWRESET
+    0x11, 0, 0xFE, 25,                         // SLPOUT
+    0xB1, 3, 0x01, 0x2C, 0x2D,                 // FRMCTR1
+    0xB2, 3, 0x01, 0x2C, 0x2D,                 // FRMCTR2
+    0xB3, 6, 0x01, 0x2C, 0x2D, 0x01, 0x2C, 0x2D,  // FRMCTR3
+    0xB4, 1, 0x07,                             // INVCTR
+    0xC0, 3, 0xA2, 0x02, 0x84,                 // PWCTR1
+    0xC1, 1, 0xC5,                             // PWCTR2
+    0xC2, 2, 0x0A, 0x00,                       // PWCTR3
+    0xC3, 2, 0x8A, 0x2A,                       // PWCTR4
+    0xC4, 2, 0x8A, 0xEE,                       // PWCTR5
+    0xC5, 1, 0x0E,                             // VMCTR1
+    0x3A, 1, 0x05,                             // COLMOD: RGB565
+    0xE0, 16, 0x02, 0x1C, 0x07, 0x12, 0x37, 0x32, 0x29, 0x2D, 0x29, 0x25, 0x2B, 0x39, 0x00, 0x01, 0x03, 0x10,
+    0xE1, 16, 0x03, 0x1D, 0x07, 0x06, 0x2E, 0x2C, 0x29, 0x2D, 0x2E, 0x2E, 0x37, 0x3F, 0x00, 0x00, 0x02, 0x10,
+    0xFF,
+};
+static void st7735_init(bg_display_t *d) {
+    hw_reset(d);
+    run(d, st7735_seq);
+    common_tail(d);
+}
+const struct bg_controller bg_ctrl_st7735 = {
+    "ST7735", BG_BUS_SPI, geometry, st7735_init, orientation, bg_flush_rgb, window,
+    invert, 0, sleep_, tearing, 0,
+};
+
+// =============================================================================================
+// ILI9341 (sequence after Adafruit_ILI9341)
+// =============================================================================================
+static const uint8_t ili9341_seq[] = {
+    0x01, 0, 0xFE, 15,                         // SWRESET
+    0xEF, 3, 0x03, 0x80, 0x02,
+    0xCF, 3, 0x00, 0xC1, 0x30,
+    0xED, 4, 0x64, 0x03, 0x12, 0x81,
+    0xE8, 3, 0x85, 0x00, 0x78,
+    0xCB, 5, 0x39, 0x2C, 0x00, 0x34, 0x02,
+    0xF7, 1, 0x20,
+    0xEA, 2, 0x00, 0x00,
+    0xC0, 1, 0x23,                             // power control 1
+    0xC1, 1, 0x10,                             // power control 2
+    0xC5, 2, 0x3E, 0x28,                       // VCOM control 1
+    0xC7, 1, 0x86,                             // VCOM control 2
+    0x37, 1, 0x00,                             // vertical scroll start
+    0x3A, 1, 0x55,                             // COLMOD: RGB565
+    0xB6, 3, 0x08, 0x82, 0x27,                 // display function control
+    0xF2, 1, 0x00,                             // 3-gamma off
+    0x26, 1, 0x01,                             // gamma curve 1
+    0xE0, 15, 0x0F, 0x31, 0x2B, 0x0C, 0x0E, 0x08, 0x4E, 0xF1, 0x37, 0x07, 0x10, 0x03, 0x0E, 0x09, 0x00,
+    0xE1, 15, 0x00, 0x0E, 0x14, 0x03, 0x11, 0x07, 0x31, 0xC1, 0x48, 0x08, 0x0F, 0x0C, 0x31, 0x36, 0x0F,
+    0x11, 0, 0xFE, 12,                         // SLPOUT
+    0xFF,
+};
+// FRMCTR1 (0xB1) with DIVA = 0: RTNA 0x10..0x1F, ILI9341 datasheet table
+static const uint8_t ili9341_hz[16] = { 119, 112, 106, 100, 95, 90, 86, 83, 79, 76, 73, 70, 68, 65, 63, 61 };
+static int ili9341_refresh(bg_display_t *d, int hz) {
+    int i = nearest(ili9341_hz, 16, hz);
+    uint8_t args[2] = { 0x00, (uint8_t)(0x10 + i) };
+    bg_cmd(d, 0xB1, args, 2);
+    return ili9341_hz[i];
+}
+static void ili9341_init(bg_display_t *d) {
+    hw_reset(d);
+    run(d, ili9341_seq);
+    common_tail(d);
+}
+const struct bg_controller bg_ctrl_ili9341 = {
+    "ILI9341", BG_BUS_SPI, geometry, ili9341_init, orientation, bg_flush_rgb, window,
+    invert, ili9341_refresh, sleep_, tearing, 0,
+};
+
