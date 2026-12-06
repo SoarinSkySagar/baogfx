@@ -98,3 +98,29 @@ static void common_tail(bg_display_t *d) {
     bg_cmd(d, 0x29, 0, 0);  // DISPON
 }
 
+// =============================================================================================
+// ST7789 (tested on the board)
+// =============================================================================================
+// FRCTRL2 (0xC6) frame rates, ST7789V datasheet table
+static const uint8_t st7789_hz[32] = {
+    119, 111, 105, 99, 94, 90, 86, 82, 78, 75, 72, 69, 67, 64, 62, 60,
+    58, 57, 55, 53, 52, 50, 49, 48, 46, 45, 44, 43, 42, 41, 40, 39,
+};
+static int st7789_refresh(bg_display_t *d, int hz) {
+    uint8_t v = (uint8_t)nearest(st7789_hz, 32, hz);
+    bg_cmd(d, 0xC6, &v, 1);
+    return st7789_hz[v];
+}
+static void st7789_init(bg_display_t *d) {
+    hw_reset(d);
+    bg_cmd(d, 0x01, 0, 0); bg_sleep_ms(150);  // SWRESET
+    bg_cmd(d, 0x11, 0, 0); bg_sleep_ms(120);  // SLPOUT
+    uint8_t colmod = 0x55;                    // RGB565
+    bg_cmd(d, 0x3A, &colmod, 1);
+    common_tail(d);
+}
+const struct bg_controller bg_ctrl_st7789 = {
+    "ST7789", BG_BUS_SPI, geometry, st7789_init, orientation, bg_flush_rgb, window,
+    invert, st7789_refresh, sleep_, tearing, 0,
+};
+
