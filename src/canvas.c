@@ -118,3 +118,49 @@ int bg_text(bg_canvas_t *c, int x, int y, const char *s, uint16_t fg, uint32_t b
     return x - x0;
 }
 
+// Clip a w x h image placed at (x, y); returns 0 if nothing is visible.
+static int clip(const bg_canvas_t *c, int *x, int *y, int *w, int *h, int *sx, int *sy) {
+    *sx = *sy = 0;
+    if (*x < 0) { *sx = -*x; *w += *x; *x = 0; }
+    if (*y < 0) { *sy = -*y; *h += *y; *y = 0; }
+    if (*x + *w > c->w) *w = c->w - *x;
+    if (*y + *h > c->h) *h = c->h - *y;
+    return *w > 0 && *h > 0;
+}
+
+void bg_blit(bg_canvas_t *c, int x, int y, int w, int h, const uint16_t *src, int stride) {
+    int sx, sy;
+    if (!clip(c, &x, &y, &w, &h, &sx, &sy)) return;
+    for (int j = 0; j < h; j++) {
+        uint16_t *d = c->row(c, y + j) + x;
+        const uint16_t *s = src + (size_t)(sy + j) * (size_t)stride + sx;
+        for (int i = 0; i < w; i++) d[i] = s[i];
+    }
+}
+
+void bg_blit_indexed(bg_canvas_t *c, int x, int y, int w, int h, const uint8_t *src, int stride,
+                     const uint16_t palette[256]) {
+    int sx, sy;
+    if (!clip(c, &x, &y, &w, &h, &sx, &sy)) return;
+    for (int j = 0; j < h; j++) {
+        uint16_t *d = c->row(c, y + j) + x;
+        const uint8_t *s = src + (size_t)(sy + j) * (size_t)stride + sx;
+        for (int i = 0; i < w; i++) d[i] = palette[s[i]];
+    }
+}
+
+void bg_blit_scaled(bg_canvas_t *c, int x, int y, int dw, int dh, const uint16_t *src, int sw, int sh,
+                    int stride) {
+    if (dw <= 0 || dh <= 0 || sw <= 0 || sh <= 0) return;
+    for (int j = 0; j < dh; j++) {
+        int ty = y + j;
+        if (ty < 0 || ty >= c->h) continue;
+        const uint16_t *s = src + (size_t)(j * sh / dh) * (size_t)stride;
+        uint16_t *d = c->row(c, ty);
+        for (int i = 0; i < dw; i++) {
+            int tx = x + i;
+            if (tx < 0 || tx >= c->w) continue;
+            d[tx] = s[i * sw / dw];
+        }
+    }
+}
