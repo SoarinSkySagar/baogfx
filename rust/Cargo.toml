@@ -1,0 +1,15 @@
+[package]
+name = "baogfx"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+description = "Rust bindings for baogfx, the display driver and graphics library for the Baochip-1x (Dabao)"
+readme = "README.md"
+links = "baogfx"
+build = "build.rs"
+
+[lib]
+path = "src/lib.rs"
+
+[features]
+default = []

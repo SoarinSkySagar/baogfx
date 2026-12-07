@@ -1,9 +1,12 @@
 # baogfx
 
 Display driver and graphics library for the **Baochip-1x** ([Dabao](https://www.crowdsupply.com/baochip/dabao)
-board). Bare-metal C. Its only outside dependency is a millisecond clock, taken from
-[baochip-sdk](https://github.com/samblenny/baochip-sdk) by default (`src/port_sdk.c`). Doom runs on
-it at 21 fps on a 240x280 ST7789.
+board). Bare-metal C, with `no_std` Rust bindings in [`rust/`](rust/). Its only outside dependency
+is a millisecond clock, taken from [baochip-sdk](https://github.com/samblenny/baochip-sdk) by
+default (`src/port_sdk.c`).
+
+**New here?** The [usage guide](docs/USAGE.md) goes from a blank project to a first frame in C,
+then shows the same in Rust.
 
 ## Add it to your project
 
@@ -55,7 +58,10 @@ Three layers, the same split as Zephyr's display API or LVGL:
 | **Display instance** | created from a config. Owns the framebuffer, sends frames (DMA straight from IFRAM, or converted through a staging buffer), paces the frame rate, backlight, sleep, statistics, text console. | `src/display.c` |
 | **Canvas** | what you draw on: the display's framebuffer or any RAM buffer. Every drawing call takes the canvas first. | `src/canvas.c` |
 
-## Use it like Express
+## Example
+
+The [usage guide](docs/USAGE.md#part-1-c) walks through this step by step, and
+then does the same in Rust.
 
 ```c
 #include "baogfx.h"
@@ -186,6 +192,34 @@ flush, window, invert, refresh, sleep, tearing, contrast) plus `bg_panel_t` pres
 window-based colour chip reuses `bg_flush_rgb`; anything else writes its own `flush`. A bus is a
 `struct bg_bus` (init, write). Apps do not change.
 
+## Rust bindings
+
+`rust/` is a `no_std` crate: raw FFI in `baogfx::sys` plus safe wrappers
+(`Config`, `Display`, `Canvas`, `CanvasBuffer`, `Color`, ...). Its build script
+compiles this library with the same Makefile, for the board or for the host
+stub bus used by the tests.
+
+```toml
+[dependencies]
+baogfx = { path = "lib/baogfx/rust" }
+```
+
+```rust
+use baogfx::{Color, Config, Display, Panel, Rotation};
+
+let cfg = Config::new(Panel::ST7789_240X280).rotation(Rotation::Deg90);
+let mut lcd = Display::create(&cfg).unwrap();
+let mut c = lcd.canvas();
+c.clear(Color::BLACK);
+c.fill_circle(140, 120, 30, Color::RED);
+drop(c);
+lcd.present();
+```
+
+The [Rust part of the usage guide](docs/USAGE.md#part-2-rust) mirrors the C
+walkthrough; [`rust/README.md`](rust/README.md) has the board build flags and
+the full API. `cargo test` in `rust/` (or `make rust-test`) runs on the host.
+
 ## Tests and status
 
 `make test` runs on the host: drawing (29 checks) and every controller driver with the bus
@@ -196,6 +230,9 @@ refresh tables, contrast, and every refused setting with its message.
 On the board: the ST7789 240x280 at rotation 0 and 90, DMA full frames, background sends
 overlapping rendering (Doom at 21 fps), the GPIO fallback and the console. Everything else is
 host-tested only until someone plugs in that display.
+
+The Rust bindings have their own host tests (`make rust-test`): drawing, blits, colours and a
+full display lifecycle against the recording bus.
 
 ## Credits
 

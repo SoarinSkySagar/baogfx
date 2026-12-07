@@ -3,6 +3,8 @@
 #   make SDK=path/to/baochip-sdk   where baochip_sdk.h lives (default ../baochip-sdk)
 #   make PORT=none             leave out src/port_sdk.c; you define bg_now_ms/bg_sleep_ms
 #   make test                  host unit tests (no board, no RISC-V toolchain needed)
+#   make rust-test             Rust bindings tests on the host
+#   make rust                  build the Rust crate for the board (rustup target needed)
 SDK ?= ../baochip-sdk
 PORT ?= sdk
 OUT := build
@@ -22,7 +24,7 @@ HDRS := include/baogfx.h src/internal.h src/font6x10.h
 HOSTCC := cc -Wall -Wextra -O1 -Iinclude -Isrc
 DRIVERS := src/display.c src/st77xx.c src/ssd13xx.c src/canvas.c
 
-.PHONY: all test clean
+.PHONY: all test clean rust-test rust
 all: $(OUT)/libbaogfx.a
 
 $(OUT)/%.o: src/%.c $(HDRS)
@@ -47,3 +49,11 @@ $(OUT)/test_display: tests/test_display.c tests/stub_bus.c tests/stub_bus.h $(DR
 
 clean:
 	rm -f $(OUT)/*.o $(OUT)/libbaogfx.a $(OUT)/test_draw $(OUT)/test_display
+
+# Rust bindings (rust/). `make rust` builds the crate for the board; the crate's
+# build script invokes this Makefile for the C library.
+rust-test:
+	cargo test --manifest-path rust/Cargo.toml
+
+rust:
+	cargo build --release --manifest-path rust/Cargo.toml --target riscv32imac-unknown-none-elf
