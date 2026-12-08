@@ -20,7 +20,7 @@ The build script compiles the C library for you:
 - Rust with the `riscv32imac-unknown-none-elf` target
   (`rustup target add riscv32imac-unknown-none-elf`)
 - `riscv64-unknown-elf-gcc` / `-ar`
-- picolibc (`snprintf` is used by `src/display.c` for error messages)
+- picolibc (for `memcpy`/`memset` in the bare-metal build; the Xous build does not need it)
 - [baochip-sdk](https://github.com/samblenny/baochip-sdk) checked out next to
   this repository (the default is `../baochip-sdk` from the repo root)
 

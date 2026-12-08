@@ -35,9 +35,10 @@ $(OUT)/libbaogfx.a: $(OBJS)
 	rm -f $@
 	$(AR) rcs $@ $^
 
-test: $(OUT)/test_draw $(OUT)/test_display
+test: $(OUT)/test_draw $(OUT)/test_display $(OUT)/test_backend_xous
 	./$(OUT)/test_draw
 	./$(OUT)/test_display
+	./$(OUT)/test_backend_xous
 
 $(OUT)/test_draw: tests/test_draw.c src/canvas.c $(HDRS)
 	@mkdir -p $(OUT)
@@ -47,8 +48,13 @@ $(OUT)/test_display: tests/test_display.c tests/stub_bus.c tests/stub_bus.h $(DR
 	@mkdir -p $(OUT)
 	$(HOSTCC) -Itests tests/test_display.c tests/stub_bus.c $(DRIVERS) -o $@
 
+# the Xous glue (src/backend_xous.c) against a fake of the Rust side, on the host
+$(OUT)/test_backend_xous: tests/test_backend_xous.c src/backend_xous.c $(DRIVERS) $(HDRS)
+	@mkdir -p $(OUT)
+	$(HOSTCC) tests/test_backend_xous.c src/backend_xous.c $(DRIVERS) -o $@
+
 clean:
-	rm -f $(OUT)/*.o $(OUT)/libbaogfx.a $(OUT)/test_draw $(OUT)/test_display
+	rm -f $(OUT)/*.o $(OUT)/libbaogfx.a $(OUT)/test_draw $(OUT)/test_display $(OUT)/test_backend_xous
 
 # Rust bindings (rust/). `make rust` builds the crate for the board; the crate's
 # build script invokes this Makefile for the C library.

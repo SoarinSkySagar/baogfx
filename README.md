@@ -220,6 +220,15 @@ The [Rust part of the usage guide](docs/USAGE.md#part-2-rust) mirrors the C
 walkthrough; [`rust/README.md`](rust/README.md) has the board build flags and
 the full API. `cargo test` in `rust/` (or `make rust-test`) runs on the host.
 
+## Xous display service
+
+`xous/` is a separate crate, `baogfx-xous`, that runs baogfx as a Xous service: one process owns
+the panel, other Xous apps draw into their own frame and send it over. Only the hardware layer is
+replaced (`src/backend_xous.c` plus Rust glue on bao1x-hal); the canvas, controller drivers and
+config are the same code. See [`xous/README.md`](xous/README.md). **It compiles for
+`riscv32imac-unknown-xous-elf` and is tested on a PC against a mock bus, but has not been run on a
+board yet.**
+
 ## Tests and status
 
 `make test` runs on the host: drawing (29 checks) and every controller driver with the bus

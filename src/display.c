@@ -7,7 +7,8 @@
 //   flush   everything else (18-bit panels, mono OLEDs, I2C, DMA off, RAM
 //           framebuffer): the controller converts and sends, blocking.
 
-#include <stdio.h>
+#include <stdarg.h>
+#include <stddef.h>
 #include "internal.h"
 #include "font6x10.h"
 
@@ -17,6 +18,42 @@ static struct bg_display the_display;
 static int display_in_use;
 static const char *last_error = "";
 static char error_buf[120];
+
+// A minimal snprintf for the error messages (%s %u %d only), so the core needs no libc.
+static void bg_format(char *buf, size_t n, const char *fmt, ...) {
+    va_list ap;
+    size_t o = 0;
+#define BG_PUT(c) do { if (o + 1 < n) buf[o] = (c); o++; } while (0)
+    va_start(ap, fmt);
+    for (; *fmt; fmt++) {
+        if (*fmt != '%') { BG_PUT(*fmt); continue; }
+        fmt++;
+        if (*fmt == 's') {
+            const char *str = va_arg(ap, const char *);
+            while (*str) { BG_PUT(*str); str++; }
+        } else if (*fmt == 'u' || *fmt == 'd') {
+            unsigned v;
+            int neg = 0;
+            if (*fmt == 'd') {
+                int x = va_arg(ap, int);
+                neg = x < 0;
+                v = neg ? 0u - (unsigned)x : (unsigned)x;
+            } else {
+                v = va_arg(ap, unsigned);
+            }
+            char tmp[12];
+            int t = 0;
+            do { tmp[t++] = (char)('0' + v % 10); v /= 10; } while (v);
+            if (neg) BG_PUT('-');
+            while (t) BG_PUT(tmp[--t]);
+        } else {
+            BG_PUT(*fmt);  // "%%", or anything unknown: the character itself
+        }
+    }
+    va_end(ap);
+#undef BG_PUT
+    if (n) buf[o < n ? o : n - 1] = 0;
+}
 
 const char *bg_last_error(void) { return last_error; }
 
@@ -67,7 +104,7 @@ static int setup_framebuffer(bg_display_t *d) {
     uint32_t need = (uint32_t)d->w * (uint32_t)d->h * 2u;
     if (d->cfg.framebuffer) {
         if (d->cfg.framebuffer_bytes < need) {
-            snprintf(error_buf, sizeof error_buf, "framebuffer: %u bytes given, %u needed (%dx%d x 2)",
+            bg_format(error_buf, sizeof error_buf, "framebuffer: %u bytes given, %u needed (%dx%d x 2)",
                      (unsigned)d->cfg.framebuffer_bytes, (unsigned)need, d->w, d->h);
             return -1;
         }
@@ -76,7 +113,7 @@ static int setup_framebuffer(bg_display_t *d) {
         return 0;
     }
     if (fb_layout(d->w, d->h)) {
-        snprintf(error_buf, sizeof error_buf,
+        bg_format(error_buf, sizeof error_buf,
                  "framebuffer: %u bytes needed but IFRAM holds %u; pass cfg.framebuffer (RAM)",
                  (unsigned)need, (unsigned)fb_capacity());
         return -1;
@@ -100,13 +137,13 @@ bg_display_t *bg_display_create(const bg_config_t *cfg) {
     const struct bg_controller *ctrl = panel->controller;
     if (cfg->bus != BG_BUS_SPI && cfg->bus != BG_BUS_I2C) return fail("bus must be BG_BUS_SPI or BG_BUS_I2C");
     if (!(ctrl->buses & cfg->bus)) {
-        snprintf(error_buf, sizeof error_buf, "bus: %s cannot be used over %s", ctrl->name,
+        bg_format(error_buf, sizeof error_buf, "bus: %s cannot be used over %s", ctrl->name,
                  cfg->bus == BG_BUS_I2C ? "I2C" : "SPI");
         return fail(error_buf);
     }
     int format = cfg->color_format == BG_PANEL_DEFAULT ? panel->format : cfg->color_format;
     if (format != panel->format) {
-        snprintf(error_buf, sizeof error_buf, "color_format: %s only takes %s", ctrl->name,
+        bg_format(error_buf, sizeof error_buf, "color_format: %s only takes %s", ctrl->name,
                  format_name(panel->format));
         return fail(error_buf);
     }

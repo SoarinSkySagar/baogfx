@@ -1,0 +1,48 @@
+[package]
+name = "baogfx-xous"
+version = "0.1.0"
+edition = "2021"
+description = "baogfx on Xous: a display service for the Baochip-1x that other Xous programs draw through, plus its client"
+# Built the way the other Dabao apps are: on its own, then handed to xous-core's xtask.
+# It needs a xous-core checkout (the Baochip fork with bao1x support) two directories up,
+# next to this repository's parent: ../../xous-core. See README.md.
+
+[workspace]
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "baogfx-service"
+path = "src/bin/baogfx-service.rs"
+required-features = ["server"]
+
+[dependencies]
+log = "0.4.14"
+xous = "0.9.71"
+xous-names = { package = "xous-api-names", version = "0.9.72" }
+# the C core and its safe Rust wrappers, built with the Xous glue (no libc, no registers)
+baogfx = { path = "../rust", features = ["backend-xous"] }
+
+# the display service only: the hardware layer (GPIO through the HAL service, the SPI master)
+log-server = { package = "xous-api-log", version = "0.1.70", optional = true }
+bao1x-api = { path = "../../xous-core/libs/bao1x-api", optional = true, features = ["std"] }
+bao1x-hal = { path = "../../xous-core/libs/bao1x-hal", optional = true, features = ["std", "board-dabao"] }
+utralib = { version = "0.1.27", optional = true, default-features = false, features = ["std"] }
+
+[features]
+default = []
+# Build the hardware layer and the server. Off for programs that only draw through the service.
+server = ["dep:log-server", "dep:bao1x-api", "dep:bao1x-hal", "dep:utralib", "bao1x"]
+# the chip's register definitions (what the other Dabao apps call `bao1x`)
+bao1x = ["utralib/bao1x"]
+
+[patch.crates-io]
+utralib = { path = "../../xous-core/utralib" }
+svd2utra = { path = "../../xous-core/svd2utra" }
+usb-device = { git = "https://github.com/betrusted-io/usb-device.git", branch = "main" }
+
+[profile.release]
+codegen-units = 1
+lto = "fat"
+opt-level = "s"

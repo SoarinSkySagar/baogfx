@@ -13,3 +13,6 @@ path = "src/lib.rs"
 
 [features]
 default = []
+# Build the core with the Xous glue (src/backend_xous.c) instead of the board or stub bus.
+# The xous/ crate turns this on; the Rust side must then provide the bgx_* functions.
+backend-xous = []

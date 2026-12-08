@@ -83,9 +83,12 @@ void bg_flush_rgb(bg_display_t *d, int x, int y, int w, int h);
 // Mono OLED page conversion: fills out[] with the 8 vertical pixels of (column, page)
 // for every column, in panel coordinates (after software rotation). 1 = lit.
 void bg_mono_page(bg_display_t *d, int page, int columns, uint8_t *out);
-// Staging buffer in IFRAM (4 KB), for converted rows and OLED pages.
+// Staging buffer for converted rows and OLED pages (IFRAM on the board). A build may set
+// -DBG_STAGING_BYTES=n; the default is 4 KB.
 uint8_t *bg_staging(void);
+#ifndef BG_STAGING_BYTES
 #define BG_STAGING_BYTES 4096
+#endif
 
 // ---- bus_spi.c: GPIO bit-bang and the SPIM2 uDMA ------------------------------------------
 void bus_pin_output(bg_pin_t p);

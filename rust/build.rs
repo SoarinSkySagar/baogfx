@@ -2,6 +2,9 @@
 //
 // For a RISC-V bare-metal target this runs the project's Makefile with
 // `riscv64-unknown-elf-gcc` (override with BAOGFX_CC / BAOGFX_AR).
+// For a Xous target (or with the `backend-xous` feature, which the xous/ crate
+// turns on) it builds the portable core plus src/backend_xous.c, whose hardware
+// access is supplied by the Rust side, with no libc.
 // For any other (host) target it builds a small stub-bus library from
 // tests/stub_bus.c so the bindings, and `cargo test`, work on a PC.
 
@@ -34,11 +37,16 @@ fn main() {
         "BAOGFX_PICOLIBC_INC",
         "BAOGFX_LIBC_DIR",
         "BAOGFX_NO_LIBC",
+        "CARGO_FEATURE_BACKEND_XOUS",
     ] {
         println!("cargo:rerun-if-env-changed={v}");
     }
 
-    let archive = if target.starts_with("riscv") && target.contains("none") {
+    let board = target.starts_with("riscv") && target.contains("none");
+    let xous = env::var_os("CARGO_FEATURE_BACKEND_XOUS").is_some() || target.contains("xous");
+    let archive = if xous {
+        build_xous(&root, &out, &target)
+    } else if board {
         build_board(&root, &out, &target, &profile)
     } else {
         build_host(&root, &out)
@@ -50,7 +58,7 @@ fn main() {
     );
     println!("cargo:rustc-link-lib=static=baogfx");
 
-    if target.starts_with("riscv") && target.contains("none") {
+    if board && !xous {
         link_picolibc();
     }
 }
@@ -79,6 +87,74 @@ fn build_board(root: &Path, out: &Path, target: &str, profile: &str) -> PathBuf 
         .arg(format!("PICOLIBC_INC={picolibc_inc}"));
     run(cmd, "make (baogfx board library)");
     obj.join("libbaogfx.a")
+}
+
+/// Build the core with the Xous glue (src/backend_xous.c). For a RISC-V Xous target
+/// this uses the cross compiler, freestanding, with no libc: the Rust side supplies
+/// the `bgx_*` functions (see xous/). On a host target (the xous crate's own tests)
+/// it uses the host compiler.
+fn build_xous(root: &Path, out: &Path, target: &str) -> PathBuf {
+    let cross = target.starts_with("riscv");
+    let cc = if cross {
+        env::var("BAOGFX_CC").unwrap_or_else(|_| "riscv64-unknown-elf-gcc".into())
+    } else {
+        env::var("CC").unwrap_or_else(|_| "cc".into())
+    };
+    let ar = if cross {
+        env::var("BAOGFX_AR").unwrap_or_else(|_| "riscv64-unknown-elf-ar".into())
+    } else {
+        env::var("AR").unwrap_or_else(|_| "ar".into())
+    };
+    let obj = out.join(format!("obj-xous-{target}"));
+    std::fs::create_dir_all(&obj).unwrap();
+
+    let sources = [
+        "src/canvas.c",
+        "src/display.c",
+        "src/st77xx.c",
+        "src/ssd13xx.c",
+        "src/backend_xous.c",
+    ];
+    let mut objects = Vec::new();
+    for src in sources {
+        let stem = Path::new(src).file_stem().unwrap().to_string_lossy();
+        let o = obj.join(format!("{stem}.o"));
+        let mut cmd = Command::new(&cc);
+        cmd.current_dir(root).args(["-Wall", "-Wextra"]);
+        if cross {
+            cmd.args([
+                "-march=rv32imac",
+                "-mabi=ilp32",
+                "-mstrict-align",
+                "-Os",
+                "-ffreestanding",
+                "-fno-tree-loop-distribute-patterns",
+                "-ffunction-sections",
+                "-fdata-sections",
+            ]);
+        } else {
+            cmd.args(["-O1", "-g"]);
+        }
+        cmd.arg("-DBG_STAGING_BYTES=16384")
+            .arg(format!("-I{}", root.join("include").display()))
+            .arg(format!("-I{}", root.join("src").display()))
+            .arg("-c")
+            .arg(src)
+            .arg("-o")
+            .arg(&o);
+        run(cmd, &format!("{cc} {src}"));
+        objects.push(o);
+    }
+
+    let lib = obj.join("libbaogfx.a");
+    let _ = std::fs::remove_file(&lib);
+    let mut cmd = Command::new(&ar);
+    cmd.current_dir(&obj).arg("rcs").arg(&lib);
+    for o in &objects {
+        cmd.arg(o);
+    }
+    run(cmd, "ar (baogfx Xous library)");
+    lib
 }
 
 /// Build a host library from the portable half of the driver plus the stub bus
